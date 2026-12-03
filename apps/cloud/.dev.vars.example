@@ -1,0 +1,20 @@
+# Copy to apps/cloud/.dev.vars. Wrangler loads that file and does not commit it.
+# Create a private OAuth client with grant types authorization_code and refresh_token.
+# Register this redirect URI exactly:
+#   http://localhost:5173/cloud/v1/connect/callback
+# The client must allow every scope in wrangler.json OAUTH_SCOPES. A missing scope fails login with invalid_scope.
+# The default list is read-only. Add d1.write or workers-kv-storage.write only after the OAuth client allows them.
+# Token auth defaults to client_secret_post (credentials in the POST body). If the token exchange fails with
+# invalid_client naming the other method, set OAUTH_TOKEN_AUTH_METHOD to match how the client was registered.
+# OAUTH_TOKEN_AUTH_METHOD=client_secret_post
+# client_id is Cloudflare's 32-char hex id (e.g. a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4), not a "cfoc_"-prefixed string --
+# confirm the real shape against GET /accounts/{account_id}/oauth_clients if unsure which value is which.
+OAUTH_CLIENT_ID=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4
+OAUTH_CLIENT_SECRET=replace-with-your-client-secret
+
+# Session linking for agent activity (the dashboard Activity feed). Without all four, the session is not linked
+# and GET /connect/activity returns 401 reconnect_required. Set values locally; never commit them.
+# TOKEN_ENCRYPTION_KEY=
+# MCP_OAUTH_CLIENT_ID=
+# MCP_OAUTH_CLIENT_SECRET=
+# MCP_OAUTH_REDIRECT_URI=

@@ -1,0 +1,31 @@
+{
+  "name": "flarepunk",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "packageManager": "pnpm@10.10.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ]
+  },
+  "scripts": {
+    "generate": "node --experimental-strip-types packages/sdk/generate.ts",
+    "typecheck": "pnpm -r typecheck",
+    "check": "node scripts/check-boundaries.mjs && pnpm generate && pnpm typecheck",
+    "test": "node scripts/test.mjs",
+    "dev": "pnpm --parallel --filter flarepunk-cloud --filter flarepunk-connect --filter flarepunk-dashboard dev",
+    "dev:connect": "pnpm --filter flarepunk-connect dev",
+    "dev:dashboard": "pnpm --filter flarepunk-dashboard dev",
+    "dev:runtime": "pnpm --filter flarepunk-runtime dev",
+    "dev:cloud": "pnpm --filter flarepunk-cloud dev",
+    "deploy:cloud": "pnpm --filter flarepunk-cloud run migrate:production && pnpm --filter flarepunk-cloud run deploy",
+    "deploy:connect": "pnpm --filter flarepunk-connect run deploy",
+    "deploy:dashboard": "pnpm --filter flarepunk-dashboard run deploy",
+    "deploy:production": "pnpm deploy:cloud && pnpm deploy:connect && pnpm deploy:dashboard"
+  }
+}

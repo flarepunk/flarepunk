@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Boundary/privacy lint, SDK generation, typecheck across the workspace.
+      - run: pnpm check
+      - name: Generated SDK is committed
+        run: git diff --exit-code -- packages/sdk
+      # Tests fake Cloudflare via injected fetch; no credentials are used or needed.
+      - run: pnpm test
+      - run: pnpm --filter flarepunk-dashboard build
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --config /repo/.gitleaks.toml --no-banner --redact

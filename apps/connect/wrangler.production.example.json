@@ -1,0 +1,35 @@
+{
+  "name": "flarepunk-connect",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "vars": {
+    "CLOUD_ORIGIN": "https://flarepunk.example.com",
+    "DASHBOARD_ORIGIN": "https://flarepunk.example.com"
+  },
+  "browser": {
+    "binding": "BROWSER",
+    "remote": true
+  },
+  "r2_buckets": [
+    {
+      "binding": "PREVIEWS",
+      "bucket_name": "flarepunk-previews"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "flarepunk.example.com/connect/v1/*",
+      "zone_name": "example.com"
+    }
+  ],
+  "workers_dev": false,
+  "observability": {
+    "enabled": true
+  },
+  "services": [
+    {
+      "binding": "CLOUD",
+      "service": "flarepunk-cloud"
+    }
+  ]
+}

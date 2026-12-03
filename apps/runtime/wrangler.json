@@ -1,0 +1,16 @@
+{
+  "name": "flarepunk-runtime",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "vars": {
+    "DASHBOARD_ORIGINS": "http://localhost:5173"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "flarepunk",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+      "migrations_dir": "../../packages/core/migrations/runtime"
+    }
+  ]
+}

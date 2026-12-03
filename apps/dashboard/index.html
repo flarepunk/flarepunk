@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flarepunk</title>
+    <meta
+      name="description"
+      content="Cloudflare, with the safety pin out. One control room for Workers, Pages, D1, R2 and KV."
+    />
+    <meta name="theme-color" content="#0a0710" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Flarepunk" />
+    <meta
+      property="og:description"
+      content="Cloudflare, with the safety pin out. One control room for Workers, Pages, D1, R2 and KV."
+    />
+    <meta property="og:image" content="/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Flarepunk mark" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Flarepunk" />
+    <meta
+      name="twitter:description"
+      content="Cloudflare, with the safety pin out. One control room for Workers, Pages, D1, R2 and KV."
+    />
+    <meta name="twitter:image" content="/og.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400..900&family=Inter:wght@100..900&family=JetBrains+Mono:wght@100..800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      document.documentElement.dataset.theme = "flarepunk";
+      document.documentElement.dataset.mode = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    </script>
+  </head>
+  <body>
+    <div id="root" class="isolate"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "@flarepunk/cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "bin": {
+    "flarepunk": "./bin/flarepunk.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@flarepunk/core": "workspace:*",
+    "@flarepunk/sdk": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^5.9.2",
+    "wrangler": "^4.40.0"
+  }
+}

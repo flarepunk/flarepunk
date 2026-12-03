@@ -1,0 +1,39 @@
+{
+  "name": "flarepunk-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "triggers": {
+    "crons": [
+      "17 3 * * *"
+    ]
+  },
+  "vars": {
+    "OAUTH_REDIRECT_URI": "http://localhost:5173/cloud/v1/connect/callback",
+    "DASHBOARD_ORIGIN": "http://localhost:5173",
+    "OAUTH_SCOPES": "account-settings.read user-details.read zone.read d1.read d1.write queues.read queues.write workers-kv-storage.read workers-kv-storage.write workers-routes.read workers-scripts.metadata_read workers-scripts.read workers-scripts.write workers-scripts.edit workers-scripts.admin workers-tail.read workers-observability.read analytics.read workers-r2.read workers-r2.write aig.read aig.write ai.read ai.write vectorize.read vectorize.write query-cache.read query-cache.write images.read images.write pipelines.read pipelines.write browser-rendering.read browser-rendering.write email-sending.read email-sending.write email-routing-address.read email-routing-address.write email-routing-rule.read email-routing-rule.write dns.read dns.write zone-settings.read zone-settings.write bot-management.read bot-management.write zone-waf.read zone-waf.write account-rulesets.read account-rulesets.write dynamic-redirect.read dynamic-redirect.write access-app.read artifacts.read artifacts.write workers-ci.read workers-ci.write offline_access"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PROJECT_LIVE",
+        "class_name": "ProjectLive"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-project-live",
+      "new_sqlite_classes": [
+        "ProjectLive"
+      ]
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "flarepunk-cloud",
+      "database_id": "00000000-0000-0000-0000-000000000002",
+      "migrations_dir": "../../packages/core/migrations/cloud"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "flarepunk-connect",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "vars": {
+    "CLOUD_ORIGIN": "http://127.0.0.1:8788",
+    "DASHBOARD_ORIGIN": "http://localhost:5173"
+  },
+  "browser": {
+    "binding": "BROWSER",
+    "remote": true
+  },
+  "r2_buckets": [
+    {
+      "binding": "PREVIEWS",
+      "bucket_name": "flarepunk-previews"
+    }
+  ]
+}

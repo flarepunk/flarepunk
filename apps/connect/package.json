@@ -1,0 +1,17 @@
+{
+  "name": "flarepunk-connect",
+  "version": "0.0.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8789 --inspector-port 9249",
+    "typecheck": "tsc --noEmit",
+    "deploy": "wrangler deploy -c wrangler.production.json"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251008.0",
+    "typescript": "^5.9.2",
+    "wrangler": "^4.40.0"
+  }
+}

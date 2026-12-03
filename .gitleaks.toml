@@ -1,0 +1,9 @@
+# gitleaks config: default rules, plus allowlisted documentation placeholders.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documentation placeholders"
+regexes = [
+  '''a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4''',
+]

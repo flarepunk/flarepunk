@@ -1,0 +1,21 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+.DS_Store
+*.log
+.pnpm-store
+/temp/
+
+# Working notes, QA captures and agent scratch (kept outside the public repo)
+/qa*/
+/artifacts/
+/plan.md
+
+# Local agent skills (third-party; install your own)
+/.agents/
+/.claude/
+/skills-lock.json
+
+# Production Wrangler configs (account-specific ids, domains and addresses). Copy from wrangler.production.example.json.
+apps/*/wrangler.production.json

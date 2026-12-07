@@ -868,14 +868,21 @@
   padding: 24px 0;
 }
 
+/* Glass surface over the live network log: large enough to hold the whole
+   connecting column plus breathing room, tinted just enough to read as glass
+   while the blurred log stays visible behind it. */
 .fp-start-center.is-connecting {
-  width: min(440px, 100%);
+  width: min(600px, 100%);
   gap: 32px;
-  padding: 36px 28px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  background: rgba(10, 7, 16, 0.01);
-  border-radius: 10px;
+  padding: 44px 40px;
+  backdrop-filter: blur(16px) saturate(115%);
+  -webkit-backdrop-filter: blur(16px) saturate(115%);
+  background: linear-gradient(180deg, rgba(20, 14, 30, 0.34) 0%, rgba(10, 7, 16, 0.46) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 16px;
+  box-shadow:
+    0 28px 80px -32px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .fp-start-center.is-launch {
@@ -1183,7 +1190,7 @@ a.fp-start-secondary:hover {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  width: min(360px, 100%);
+  width: min(420px, 100%);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2201,6 +2208,15 @@ a.fp-start-secondary:hover {
 
   .fp-start-secondary-row {
     flex-direction: column;
+  }
+}
+
+@media (max-width: 520px) {
+  .fp-start-center.is-connecting {
+    padding: 32px 22px;
+    border-radius: 14px;
+    backdrop-filter: blur(12px) saturate(115%);
+    -webkit-backdrop-filter: blur(12px) saturate(115%);
   }
 }
 

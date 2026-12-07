@@ -14,7 +14,7 @@ import {
   TerminalWindowIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   accountLabel,
   connectCreateWorker,
@@ -94,6 +94,7 @@ export function Launch({
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const inflight = useRef<AbortController | null>(null);
   const takenKey = takenWorkers.join("\0");
   const available =
     workers?.filter((worker) => !takenWorkers.includes(worker.name)) ?? null;
@@ -152,6 +153,8 @@ export function Launch({
 
   async function launch() {
     if (disabled) return;
+    const ac = new AbortController();
+    inflight.current = ac;
     setBusy(true);
     setError("");
     try {
@@ -160,8 +163,10 @@ export function Launch({
           cloudOrigin,
           name,
           services.map((def) => def.id),
+          ac.signal,
         );
         await ensureProject(created.scriptName);
+        if (ac.signal.aborted) return;
         if (created.resources.length === 0) {
           onLaunched(created.scriptName);
           return;
@@ -170,13 +175,28 @@ export function Launch({
         setBusy(false);
         return;
       }
-      await connectSelect(cloudOrigin, picked);
+      await connectSelect(cloudOrigin, picked, ac.signal);
       await ensureProject(picked);
+      if (ac.signal.aborted) return;
       onLaunched(picked);
     } catch (reason: unknown) {
+      if (ac.signal.aborted) return;
       setError(message(reason));
       setBusy(false);
+    } finally {
+      if (inflight.current === ac) inflight.current = null;
     }
+  }
+
+  /** Cancel is always live: it aborts an in-flight launch, otherwise it leaves the screen. */
+  function dismiss() {
+    if (busy) {
+      inflight.current?.abort();
+      inflight.current = null;
+      setBusy(false);
+      return;
+    }
+    onDismiss();
   }
 
   function toggleService(id: LaunchServiceId) {
@@ -219,7 +239,7 @@ export function Launch({
           ) : (
             <CheckCircleIcon weight="fill" />
           )}
-          {next ? "NEW PROJECT" : "CONTROL ROOM READY"} ·{" "}
+          {next ? "NEW PROJECT" : "LOADING DASHBOARD"} ·{" "}
           {accountLabel(status) || "account"}
         </p>
         <h1>{next ? "Launch a new project" : "Launch your first project"}</h1>
@@ -421,10 +441,9 @@ export function Launch({
         <button
           type="button"
           className="fp-launch-logout"
-          disabled={busy}
-          onClick={onDismiss}
+          onClick={dismiss}
         >
-          {next ? "Cancel" : "Log out"}
+          {busy || next ? "Cancel" : "Log out"}
         </button>
       </div>
       {launched ? (

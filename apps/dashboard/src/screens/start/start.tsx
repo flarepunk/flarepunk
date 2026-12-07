@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { accountLabel, connectLogin, connectStatus, type ConnectStatus, type WorkerChoice } from "../../connect-api.ts";
 import { BrandMark, GlitchMark, Wordmark } from "./brand.tsx";
+import { connectingCopy, type ConnectPhase } from "./connect-copy.ts";
 import { Launch } from "./launch.tsx";
 import { NetLog } from "./netlog.tsx";
 import { isOAuthMessage } from "./oauth-done.tsx";
@@ -31,7 +32,7 @@ const errors: Record<string, string> = {
 
 type StepState = "done" | "active" | "wait";
 type Step = { title: string; detail: string; state: StepState };
-type Phase = "idle" | "oauth" | "discover" | "build";
+type Phase = ConnectPhase;
 
 export function Start({
   cloudOrigin,
@@ -217,6 +218,8 @@ export function Start({
           />
         ) : connecting ? (
           <ConnectingBody
+            phase={phase}
+            approved={status?.status === "connected"}
             progress={progress}
             error={error}
             blocked={blocked}
@@ -256,7 +259,7 @@ function IdleBody({
         <p>
           {pending
             ? "Cloudflare did not finish the grant. Connect again to continue. Nothing was stored yet."
-            : "One control room for Workers, Pages, D1, R2 and KV. Connect an account to map your projects — nothing deploys until you say so."}
+            : "One dashboard for Workers, Pages, D1, R2 and KV. Connect an account to map your projects — nothing deploys until you say so."}
         </p>
       </div>
       {error ? <p className="fp-start-error">{error}</p> : null}
@@ -300,6 +303,8 @@ function IdleBody({
 }
 
 function ConnectingBody({
+  phase,
+  approved,
   progress,
   error,
   blocked,
@@ -307,6 +312,8 @@ function ConnectingBody({
   onRetry,
   onReopen,
 }: {
+  phase: Phase;
+  approved: boolean;
   progress: ReturnType<typeof progressFor>;
   error: string;
   blocked: boolean;
@@ -318,11 +325,7 @@ function ConnectingBody({
     <>
       <div className="fp-start-copy">
         <h1>Connecting to Cloudflare…</h1>
-        <p>
-          {error
-            ? error
-            : "Approve access in the Cloudflare tab. Keep this window open — we'll pick it up from there."}
-        </p>
+        <p>{connectingCopy({ phase, approved, error, blocked })}</p>
       </div>
       <ol className="fp-start-steps">
         {progress.steps.map((step) => (
@@ -349,12 +352,11 @@ function ConnectingBody({
           <button type="button" className="fp-start-retry" onClick={onRetry}>
             Retry
           </button>
-        ) : (
-          <button type="button" className="fp-start-cancel" onClick={onCancel}>
-            <XIcon />
-            Cancel
-          </button>
-        )}
+        ) : null}
+        <button type="button" className="fp-start-cancel" onClick={onCancel}>
+          <XIcon />
+          Cancel
+        </button>
         {blocked || (!error && progress.step === 1) ? (
           <button type="button" className="fp-start-reopen" onClick={onReopen}>
             <ArrowSquareOutIcon />

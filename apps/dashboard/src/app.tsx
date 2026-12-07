@@ -229,7 +229,9 @@ export function App() {
   useEffect(() => {
     if (!config || connection?.status !== "connected") {
       setProjects([]);
-      setProjectsReady(connectionResolved);
+      // Not ready while signed out: on sign-in the restore effect runs in the same commit as the fetch below and would
+      // otherwise see a stale `true` with an empty list, pick "first run" and never retry once the real list arrives.
+      setProjectsReady(false);
       return;
     }
     const controller = new AbortController();

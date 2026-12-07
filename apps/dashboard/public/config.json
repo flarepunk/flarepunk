@@ -1,6 +1,6 @@
 {
-  "cloudOrigin": "",
-  "connectOrigin": "",
+  "cloudOrigin": "https://app.flarepunk.com",
+  "connectOrigin": "https://app.flarepunk.com",
   "accountId": "",
   "docsUrl": "",
   "repoUrl": ""

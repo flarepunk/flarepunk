@@ -16,6 +16,7 @@ We want three things at once. People adopting Flarepunk should face no friction,
 ## Consequences
 
 - `packages/*` must never import from `apps/*`. `scripts/check-boundaries.mjs` enforces this, along with the license fields and the `LICENSE` files.
+- `LICENSE` is the unmodified AGPLv3 text, so GitHub and other license scanners detect AGPL-3.0. The license split and the section 7(b) term live in `NOTICE`, which AGPL section 7 allows.
 - The section 7(b) term can only require keeping an attribution notice. Stronger conditions, such as requiring the logo, would be "further restrictions" that AGPL allows recipients to remove. Branding is protected by `TRADEMARKS.md` instead.
 - The notice lives in `apps/dashboard/src/attribution.ts`. It is shown in the account menu and the sign-in footer, and the lint keeps it there.
 - The CLA (`CLA.md`, enforced by `.github/workflows/cla.yml`) is required for any outside contribution. Without it, a commercial license or a transfer of the code would need every contributor's consent.

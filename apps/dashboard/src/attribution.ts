@@ -1,4 +1,4 @@
-// Attribution notice required by the AGPLv3 section 7(b) term in the root LICENSE.
+// Attribution notice required by the AGPLv3 section 7(b) term in the root NOTICE.
 // Forks may restyle or move it, but must keep it reachable in the UI. scripts/check-boundaries.mjs checks it stays.
 
 export const SOURCE_URL = "https://github.com/flarepunk/flarepunk";

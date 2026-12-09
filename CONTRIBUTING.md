@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. Flarepunk is open source: `apps/*` are [AGPL-3.0-only](LICENSE) and `packages/*` are [Apache-2.0](packages/sdk/LICENSE).
+Thanks for helping. Flarepunk is open source: `apps/*` are [AGPL-3.0-only](LICENSE) (with the attribution term in [NOTICE](NOTICE)) and `packages/*` are [Apache-2.0](packages/sdk/LICENSE).
 
 ## Contributor License Agreement
 

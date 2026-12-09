@@ -271,14 +271,14 @@ Flarepunk is open source. The repository has two licenses:
 
 | Path | License |
 |---|---|
-| `apps/*` (dashboard, cloud, connect, runtime) | [AGPL-3.0-only](LICENSE), with an attribution term |
+| `apps/*` (dashboard, cloud, connect, runtime) | [AGPL-3.0-only](LICENSE), with an attribution term in [NOTICE](NOTICE) |
 | `packages/core`, `packages/sdk`, `packages/cli` | [Apache-2.0](packages/sdk/LICENSE) |
 
 **You can** use, self-host, modify and redistribute Flarepunk, including commercially. Building on the SDK, CLI or MCP tools carries no copyleft: your own code can use any license.
 
 **If you change the apps and let others use your version** (by distributing it or hosting it over a network), you must offer them the source of your version under the AGPL.
 
-**Attribution.** Keep the notice *"Based on Flarepunk (https://github.com/flarepunk/flarepunk), © Aubry LLC."* in the interface and in [NOTICE](NOTICE). In the dashboard it sits in the account menu and the sign-in footer. You can restyle or move it, but keep it reachable. See the section 7(b) term in [LICENSE](LICENSE).
+**Attribution.** Keep the notice *"Based on Flarepunk (https://github.com/flarepunk/flarepunk), © Aubry LLC."* in the interface and in [NOTICE](NOTICE). In the dashboard it sits in the account menu and the sign-in footer. You can restyle or move it, but keep it reachable. The section 7(b) term in [NOTICE](NOTICE) sets this out.
 
 **Name and logo.** The Flarepunk name and logo aren't covered by either license. See [TRADEMARKS.md](TRADEMARKS.md). Forks you distribute need a different name.
 

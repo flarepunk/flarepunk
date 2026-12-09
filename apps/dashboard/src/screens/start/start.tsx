@@ -235,7 +235,7 @@ export function Start({
 
       <div className="fp-start-footer">
         <p>
-          {/* AGPLv3 §7(b) attribution notice (see LICENSE). Keep it in the UI. */}
+          {/* AGPLv3 §7(b) attribution notice (see NOTICE). Keep it in the UI. */}
           Based on{" "}
           <a href={SOURCE_URL} target="_blank" rel="noreferrer">
             Flarepunk

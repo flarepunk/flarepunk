@@ -83,7 +83,7 @@ export function UserMenu({
           Logout
         </DropdownMenu.Item>
         <DropdownMenu.Separator />
-        {/* AGPLv3 §7(b) attribution notice (see LICENSE). Keep it in the UI. */}
+        {/* AGPLv3 §7(b) attribution notice (see NOTICE). Keep it in the UI. */}
         <p className="px-2 pt-1 pb-1.5 text-[11px] leading-snug text-hyper-muted">
           Based on{" "}
           <a className="underline" href={SOURCE_URL} target="_blank" rel="noreferrer">

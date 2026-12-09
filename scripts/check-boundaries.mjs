@@ -163,8 +163,11 @@ for (const [group, license] of Object.entries(licenseFor)) {
   }
 }
 if (JSON.parse(readFileSync("package.json", "utf8")).license !== "AGPL-3.0-only") failures.push(`package.json must have "license": "AGPL-3.0-only"`);
+// LICENSE stays the verbatim AGPLv3 so GitHub detects it; the split and the §7(b) term live in NOTICE.
 const rootLicense = readFileSync("LICENSE", "utf8");
-if (!rootLicense.includes("GNU AFFERO GENERAL PUBLIC LICENSE") || !rootLicense.includes("7(b)")) failures.push("LICENSE must contain the AGPLv3 text and the section 7(b) attribution term");
+if (!rootLicense.trimStart().startsWith("GNU AFFERO GENERAL PUBLIC LICENSE")) failures.push("LICENSE must be the unmodified AGPLv3 text (put extra terms in NOTICE)");
+const rootNotice = readFileSync("NOTICE", "utf8");
+if (!rootNotice.includes("SECTION 7(b)") || !rootNotice.includes("Based on Flarepunk (https://github.com/flarepunk/flarepunk), © Aubry LLC.")) failures.push("NOTICE must keep the section 7(b) attribution term");
 const appImport = /(from\s+|import\(\s*|require\(\s*)["'][^"']*(\bapps\/|flarepunk-(dashboard|cloud|connect|runtime)\b)/;
 for (const path of files("packages")) {
   if (!/\.(ts|tsx|js|mjs)$/.test(path)) continue;

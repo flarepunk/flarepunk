@@ -140,6 +140,47 @@ for (const root of operatorRoots) {
   }
 }
 
+// Licensing (docs/adr/0002-licensing.md): apps are AGPL-3.0-only, packages are Apache-2.0 and ship their LICENSE,
+// Apache packages never import AGPL apps, and the dashboard keeps the §7(b) attribution notice.
+const licenseFor = { apps: "AGPL-3.0-only", packages: "Apache-2.0" };
+for (const [group, license] of Object.entries(licenseFor)) {
+  for (const name of readdirSync(group)) {
+    const manifest = join(group, name, "package.json");
+    try {
+      statSync(manifest);
+    } catch {
+      continue;
+    }
+    const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+    if (pkg.license !== license) failures.push(`${manifest} must have "license": "${license}" (has ${pkg.license})`);
+    if (group === "packages") {
+      try {
+        if (!readFileSync(join(group, name, "LICENSE"), "utf8").includes("Apache License")) throw new Error();
+      } catch {
+        failures.push(`${group}/${name}/LICENSE must contain the Apache License 2.0 text`);
+      }
+    }
+  }
+}
+if (JSON.parse(readFileSync("package.json", "utf8")).license !== "AGPL-3.0-only") failures.push(`package.json must have "license": "AGPL-3.0-only"`);
+const rootLicense = readFileSync("LICENSE", "utf8");
+if (!rootLicense.includes("GNU AFFERO GENERAL PUBLIC LICENSE") || !rootLicense.includes("7(b)")) failures.push("LICENSE must contain the AGPLv3 text and the section 7(b) attribution term");
+const appImport = /(from\s+|import\(\s*|require\(\s*)["'][^"']*(\bapps\/|flarepunk-(dashboard|cloud|connect|runtime)\b)/;
+for (const path of files("packages")) {
+  if (!/\.(ts|tsx|js|mjs)$/.test(path)) continue;
+  if (appImport.test(readFileSync(path, "utf8"))) failures.push(`${path} imports from apps/ (Apache packages must not depend on AGPL apps)`);
+}
+const attribution = "apps/dashboard/src/attribution.ts";
+const notice = 'Based on Flarepunk (${SOURCE_URL}), © Aubry LLC.';
+try {
+  if (!readFileSync(attribution, "utf8").includes(notice)) failures.push(`${attribution} must keep the attribution notice`);
+} catch {
+  failures.push(`${attribution} is missing (AGPLv3 §7(b) attribution notice)`);
+}
+for (const path of ["apps/dashboard/src/shell/user-menu.tsx", "apps/dashboard/src/screens/start/start.tsx"]) {
+  if (!readFileSync(path, "utf8").includes("attribution.ts")) failures.push(`${path} must show the attribution notice from attribution.ts`);
+}
+
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);

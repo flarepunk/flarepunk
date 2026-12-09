@@ -1,3 +1,4 @@
+import { LICENSE_ID, SOURCE_URL } from "../../attribution.ts";
 import {
   ArrowRightIcon,
   ArrowSquareOutIcon,
@@ -233,7 +234,14 @@ export function Start({
       </main>
 
       <div className="fp-start-footer">
-        <p>© {new Date().getFullYear()} FlarePunk. Not affiliated with or endorsed by Cloudflare, Inc.</p>
+        <p>
+          {/* AGPLv3 §7(b) attribution notice (see LICENSE). Keep it in the UI. */}
+          Based on{" "}
+          <a href={SOURCE_URL} target="_blank" rel="noreferrer">
+            Flarepunk
+          </a>
+          , © Aubry LLC. Open source under {LICENSE_ID}. Not affiliated with or endorsed by Cloudflare, Inc.
+        </p>
       </div>
     </div>
   );

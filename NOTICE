@@ -1,0 +1,11 @@
+Flarepunk
+Copyright (C) 2026 Aubry LLC
+
+Based on Flarepunk (https://github.com/flarepunk/flarepunk), © Aubry LLC.
+
+The applications in apps/ are licensed under AGPL-3.0-only with an
+attribution term under section 7(b); see LICENSE. The packages in packages/
+are licensed under Apache-2.0; see the LICENSE file in each package.
+
+"Flarepunk" and the Flarepunk logo are trademarks of Aubry LLC and are not
+licensed under either license. See TRADEMARKS.md.

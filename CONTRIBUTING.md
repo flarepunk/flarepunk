@@ -1,6 +1,12 @@
 # Contributing
 
-Thanks for helping. Flarepunk is source-available under [FSL-1.1-ALv2](LICENSE.md). By opening a pull request, you agree that your contribution is licensed under the same terms.
+Thanks for helping. Flarepunk is open source: `apps/*` are [AGPL-3.0-only](LICENSE) and `packages/*` are [Apache-2.0](packages/sdk/LICENSE).
+
+## Contributor License Agreement
+
+Before we can merge your first pull request, you need to sign the [CLA](CLA.md). The CLA bot comments on your PR with instructions. Reply with the sentence it gives you, once, and it covers all your future contributions.
+
+You keep the copyright in your work. The CLA gives Aubry LLC a license to use it, including the right to relicense it, for example to offer Flarepunk under a commercial license alongside the AGPL. This keeps the project's licensing in one place.
 
 ## Setup
 
@@ -27,6 +33,12 @@ These are in `scripts/check-boundaries.mjs`. They exist because Flarepunk handle
 - **No operator-specific values in the repo.** No real email addresses or `*.workers.dev` account subdomains. Use `example.com` / `example.workers.dev` placeholders.
 
 Read [docs/privacy.md](docs/privacy.md) before you touch `apps/cloud`.
+
+The lint also enforces the license split:
+
+- `apps/*` are `AGPL-3.0-only` and `packages/*` are `Apache-2.0`, and each package ships its `LICENSE`.
+- Nothing in `packages/` imports from `apps/`. Apache code must not depend on AGPL code.
+- The dashboard keeps the attribution notice from `apps/dashboard/src/attribution.ts`.
 
 ## Terminology
 

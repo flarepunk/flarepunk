@@ -795,6 +795,7 @@ export function App() {
       ) : (
       <Shell
         path={path}
+        repoUrl={config?.repoUrl}
         projects={shownProjects}
         project={project}
         projectLoading={restoring}

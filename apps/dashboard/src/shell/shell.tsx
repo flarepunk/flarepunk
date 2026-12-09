@@ -30,6 +30,7 @@ export function Shell({
   onFeedback,
   onLogout,
   onJump,
+  repoUrl,
   children,
 }: {
   path: string;
@@ -50,6 +51,7 @@ export function Shell({
   onFeedback: () => void;
   onLogout: () => void;
   onJump: (selection: CanvasSelection) => void;
+  repoUrl?: string;
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState<null | "project" | "account" | "search" | "org">(null);
@@ -127,6 +129,7 @@ export function Shell({
             />
             <UserMenu
               account={accountFrom(members, userName)}
+              repoUrl={repoUrl}
               open={menu === "account"}
               onOpenChange={toggle("account")}
               onOrganization={() => {

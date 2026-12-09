@@ -262,25 +262,24 @@ The boundary lint also rejects real email addresses and `*.workers.dev` account 
 - [docs/privacy.md](docs/privacy.md): privacy boundary in full
 - [docs/cloudflare-connect.md](docs/cloudflare-connect.md): OAuth client setup, scopes, overview, previews and builds
 - [docs/worker-previews-model.md](docs/worker-previews-model.md): how Worker Previews are modeled
-- [docs/adr/](docs/adr/): architecture decisions
+- [docs/adr/](docs/adr/): architecture decisions, including [licensing](docs/adr/0002-licensing.md)
 - [GLOSSARY.md](GLOSSARY.md): domain language
 
 ## License
 
-Flarepunk is source-available under the [Functional Source License, Version 1.1, ALv2 Future License](LICENSE.md) (FSL-1.1-ALv2). It is [Fair Source](https://fair.io), not OSI open source.
+Flarepunk is open source. The repository has two licenses:
 
-**You can:**
+| Path | License |
+|---|---|
+| `apps/*` (dashboard, cloud, connect, runtime) | [AGPL-3.0-only](LICENSE), with an attribution term |
+| `packages/core`, `packages/sdk`, `packages/cli` | [Apache-2.0](packages/sdk/LICENSE) |
 
-- read, fork and modify the code
-- self-host it for yourself or your company, including commercially and in production
-- use it for education and research
-- use it to deliver professional services to a client who runs it under these terms
-- contribute changes back
+**You can** use, self-host, modify and redistribute Flarepunk, including commercially. Building on the SDK, CLI or MCP tools carries no copyleft: your own code can use any license.
 
-**You can't:**
+**If you change the apps and let others use your version** (by distributing it or hosting it over a network), you must offer them the source of your version under the AGPL.
 
-- offer it, or a modified version, to others as a commercial product or service that competes with Flarepunk. That includes a rebranded clone, or Flarepunk with extra features, sold or hosted for others.
+**Attribution.** Keep the notice *"Based on Flarepunk (https://github.com/flarepunk/flarepunk), © Aubry LLC."* in the interface and in [NOTICE](NOTICE). In the dashboard it sits in the account menu and the sign-in footer. You can restyle or move it, but keep it reachable. See the section 7(b) term in [LICENSE](LICENSE).
 
-Each release converts to the Apache License 2.0 two years after it is published.
+**Name and logo.** The Flarepunk name and logo aren't covered by either license. See [TRADEMARKS.md](TRADEMARKS.md). Forks you distribute need a different name.
 
-The Flarepunk name and logo are not covered by the code license. See [TRADEMARKS.md](TRADEMARKS.md). Forks you distribute need a different name.
+For a commercial license without the AGPL obligations, open an issue. Contributions require signing the [CLA](CLA.md). The reasoning is in [ADR 0002](docs/adr/0002-licensing.md).

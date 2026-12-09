@@ -1,7 +1,8 @@
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Avatar } from "@cloudflare/kumo/primitives/avatar";
-import { BuildingsIcon, HeadsetIcon, SignOutIcon } from "@phosphor-icons/react";
+import { BuildingsIcon, CodeIcon, HeadsetIcon, SignOutIcon } from "@phosphor-icons/react";
+import { LICENSE_ID, SOURCE_URL, sourceUrl } from "../attribution.ts";
 
 export type Account = { name: string; detail: string };
 
@@ -29,8 +30,10 @@ export function UserMenu({
   onOrganization,
   onSupport,
   onLogout,
+  repoUrl,
 }: {
   account: Account;
+  repoUrl?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOrganization: () => void;
@@ -72,10 +75,22 @@ export function UserMenu({
         <DropdownMenu.Item icon={HeadsetIcon} onClick={onSupport}>
           Contact Support
         </DropdownMenu.Item>
+        <DropdownMenu.Item icon={CodeIcon} onClick={() => window.open(sourceUrl(repoUrl), "_blank", "noopener,noreferrer")}>
+          About Flarepunk
+        </DropdownMenu.Item>
         <DropdownMenu.Separator />
         <DropdownMenu.Item icon={SignOutIcon} variant="danger" onClick={onLogout}>
           Logout
         </DropdownMenu.Item>
+        <DropdownMenu.Separator />
+        {/* AGPLv3 §7(b) attribution notice (see LICENSE). Keep it in the UI. */}
+        <p className="px-2 pt-1 pb-1.5 text-[11px] leading-snug text-hyper-muted">
+          Based on{" "}
+          <a className="underline" href={SOURCE_URL} target="_blank" rel="noreferrer">
+            Flarepunk
+          </a>
+          , © Aubry LLC. {LICENSE_ID}.
+        </p>
       </DropdownMenu.Content>
     </DropdownMenu>
   );

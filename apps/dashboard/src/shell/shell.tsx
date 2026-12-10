@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { OrgSummary } from "../connect-api.ts";
 import type { CanvasSelection, JumpItem } from "../screens/overview/selection.ts";
 import { VersionBanner } from "../live/version-banner.tsx";
+import { UpdateBanner } from "../live/update-banner.tsx";
+import { UpdateModal } from "../live/update-modal.tsx";
 import { CrumbProvider, useCrumb } from "./crumb.tsx";
 import { AppLink } from "./link.tsx";
 import { storageBucket, titleFor } from "./nav.ts";
@@ -42,7 +44,8 @@ export function Shell({
   userName?: string;
   services: JumpItem[];
   orgs: OrgSummary[];
-  onOrg: (orgId: string) => void;
+  /** Absent when the installation has no orgs to switch between. */
+  onOrg?: (orgId: string) => void;
   onOrganization: () => void;
   onProject: (id: string) => void;
   onCreate: () => void;
@@ -83,6 +86,7 @@ export function Shell({
     <CrumbProvider>
       <div className={`flex flex-col bg-hyper-canvas text-hyper-ink ${fill ? "h-svh overflow-hidden" : "min-h-svh"}`}>
         <VersionBanner />
+        <UpdateBanner />
         <header className="relative z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-hyper-line px-5">
           <div className="flex min-w-0 items-center gap-4">
             <div className="w-[248px] shrink-0">
@@ -124,7 +128,7 @@ export function Shell({
               onOpenChange={toggle("org")}
               onSwitch={(id) => {
                 setMenu(null);
-                onOrg(id);
+                onOrg?.(id);
               }}
             />
             <UserMenu
@@ -157,6 +161,7 @@ export function Shell({
           {children}
         </div>
         {menu && menu !== "search" ? <MenuScrim onClose={() => setMenu(null)} /> : null}
+        <UpdateModal onSupport={onSupport} />
       </div>
     </CrumbProvider>
   );

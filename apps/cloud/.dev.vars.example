@@ -1,20 +1,29 @@
 # Copy to apps/cloud/.dev.vars. Wrangler loads that file and does not commit it.
-# Create a private OAuth client with grant types authorization_code and refresh_token.
-# Register this redirect URI exactly:
-#   http://localhost:5173/cloud/v1/connect/callback
-# The client must allow every scope in wrangler.json OAUTH_SCOPES. A missing scope fails login with invalid_scope.
-# The default list is read-only. Add d1.write or workers-kv-storage.write only after the OAuth client allows them.
-# Token auth defaults to client_secret_post (credentials in the POST body). If the token exchange fails with
-# invalid_client naming the other method, set OAUTH_TOKEN_AUTH_METHOD to match how the client was registered.
-# OAUTH_TOKEN_AUTH_METHOD=client_secret_post
-# client_id is Cloudflare's 32-char hex id (e.g. a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4), not a "cfoc_"-prefixed string --
-# confirm the real shape against GET /accounts/{account_id}/oauth_clients if unsure which value is which.
-OAUTH_CLIENT_ID=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4
-OAUTH_CLIENT_SECRET=replace-with-your-client-secret
-
-# Session linking for agent activity (the dashboard Activity feed). Without all four, the session is not linked
-# and GET /connect/activity returns 401 reconnect_required. Set values locally; never commit them.
-# TOKEN_ENCRYPTION_KEY=
-# MCP_OAUTH_CLIENT_ID=
-# MCP_OAUTH_CLIENT_SECRET=
-# MCP_OAUTH_REDIRECT_URI=
+#
+# The cloud Worker is stateless: it provisions a user's runtime, serves entitlements and templates, and takes
+# feedback. It holds no Cloudflare grant, no session and no user data, so the only values here are the seal key for the
+# provisioner's continuation and the feedback mailbox.
+#
+# OAUTH_PUBLIC_CLIENT_ID: the public (token_endpoint_auth_method: none) OAuth client. It has no secret, so the exchange
+# sends client_id plus the PKCE verifier and nothing else, which is why `wrangler.json` carries the local dev client id
+# as a var: local development needs nothing here. Set it to override, for example to drive a local Worker with the
+# production client. Register https://app.flarepunk.com/callback and http://localhost:5173/callback on it, and give it
+# every scope in wrangler.json OAUTH_SCOPES (including offline_access). A scope the client does not allow fails the
+# sign-in with invalid_scope.
+# OAUTH_PUBLIC_CLIENT_ID=
+#
+# PROVISIONER_SEAL_KEY: any long random string (32+ bytes, for example `openssl rand -base64 32`). It seals the
+# continuation the browser holds between the interactive steps (AES-GCM, HKDF-SHA256). Rotating it only invalidates
+# continuations that are in flight.
+# PROVISIONER_SEAL_KEY=
+#
+# Without both of the above, every /provision/v1/* route answers 503 provisioner_not_configured.
+#
+# Where the runtime and MCP bundles come from. Defaults are the hosted release origin; override for a local release dir.
+# RELEASES_ORIGIN=https://releases.flarepunk.com
+# The dashboard origin written into the deployed runtime's DASHBOARD_ORIGINS var. Falls back to DASHBOARD_ORIGIN.
+# RUNTIME_DASHBOARD_ORIGIN=http://localhost:5173
+#
+# The feedback mailbox. Without the binding and both addresses, feedback is still stored in D1 but not emailed.
+# SUPPORT_EMAIL_TO=support@example.com
+# SUPPORT_EMAIL_FROM=no-reply@example.com

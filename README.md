@@ -2,14 +2,16 @@
 
 Flarepunk is a control room for a Cloudflare account. It groups Workers, D1, KV, R2, queues and other resources into **Projects**. People can work on those Projects from a dashboard, and agents can work on them over MCP. Both get guardrails that Cloudflare itself does not provide, such as operation scopes, roles, activity attribution and free-tier checks.
 
-> Status: pre-release, `0.0.0`. Nothing is published to npm. Run everything from this repo.
+Your Projects and your Cloudflare grant live in a small backend that Flarepunk sets up **in your own Cloudflare account**. Flarepunk's own servers keep no project data and no Cloudflare credentials; the only thing they store about you is feedback you choose to send.
+
+> Status: `v0.1.0`, published and deployed. The signed release is live at `releases.flarepunk.com` and the hosted front door serves this build. The npm packages are still `0.0.0` and unpublished, so run the CLI, SDK and MCP server from this repo.
 
 ## Contents
 
 1. [How it fits together](#how-it-fits-together)
 2. [Repo layout](#repo-layout)
 3. [Getting started: local](#getting-started-local)
-4. [Self-hosting on Cloudflare](#self-hosting-on-cloudflare)
+4. [Self-hosting](#self-hosting)
 5. [Privacy and security](#privacy-and-security)
 6. [CLI and MCP](#cli-and-mcp)
 7. [Development checks](#development-checks)
@@ -18,29 +20,35 @@ Flarepunk is a control room for a Cloudflare account. It groups Workers, D1, KV,
 
 ## How it fits together
 
-Flarepunk has two ways to run:
+```
+app.flarepunk.com                 static dashboard, the same for everyone
+   │
+   ├── first connect only ──► provisioner (stateless, on Flarepunk)
+   │                             creates the resources, hands over the grant, keeps nothing
+   │
+   └── everything else ─────► flarepunk-runtime.<sub>.workers.dev   in the user's account
+                                 ├── D1  flarepunk-data   projects, activity, the grant
+                                 └── KV  flarepunk-cache  architecture map, screenshots
 
-- **Dashboard + hosted MCP** (`apps/cloud`, `apps/connect`, `apps/dashboard`). People sign in with **Connect Cloudflare** (OAuth). Projects, organizations and activity live in cloud's D1, and agents use the same Projects over cloud's MCP server. This is the main product.
-- **Runtime for CLI and MCP** (`apps/runtime`). A Worker you deploy to your own account, holding your API token as a secret and your Projects in your own D1. Use it from the `flarepunk` CLI or any MCP client. It has no dashboard.
+agents ─────────────────────► flarepunk-mcp.<sub>.workers.dev/mcp ──► runtime
+agents, relay (opt-in) ─────► mcp.flarepunk.com/<sub>/mcp ─────────► the same Worker, through Flarepunk
+```
 
-The Workers:
+| Component | Path | What it is | What it stores |
+|---|---|---|---|
+| Dashboard | `apps/dashboard` | Static React + Vite UI. Calls the user's Runtime directly. Dev server on `:5173`. | Nothing per user. The backend URL in `localStorage`; the session bearer in memory. |
+| Cloud | `apps/cloud` | The stateless provisioner (`/provision/v1/*`), two operator endpoints, feedback, and the opt-in MCP relay. Dev on `:8788`. | `feedback`, `entitlements`, `templates`. One D1 database, nothing else. |
+| Runtime | `apps/runtime` | The user's backend: the dashboard's API (`/connect/*`), the CLI's `/v1` operations, `/mcp`, the OAuth refresh, migrations, retention and self-update. Dev on `:8787`. | The user's Projects, activity and Cloudflare grant, in the user's own D1 and KV. |
+| MCP | `apps/mcp` | The front door agents talk to: forwards `/mcp` and the OAuth paths to the Runtime over a service binding. Dev on `:8789`. | Nothing. No storage binding and no token of its own. |
+| Releases | `scripts/release`, `.github/workflows/release.yml` | Builds, signs, verifies and publishes the manifest every Runtime updates from: the `flarepunk-releases` R2 bucket behind `releases.flarepunk.com`. | Nothing per user. |
 
-- **`apps/cloud`**: Connect OAuth, sessions, organizations, Projects, the hosted MCP server, activity and the retention cron. It calls the Cloudflare API with the user's OAuth grant.
-- **`apps/connect`**: screenshots and icons for the overview (Browser Run + R2). It reaches cloud through a service binding.
-- **`apps/dashboard`**: the static UI. It talks only to cloud and connect.
-- **`apps/runtime`**: the self-hosted API for the CLI and MCP.
+The **provisioner** runs first connect: it exchanges the OAuth code as a public client, creates `flarepunk-runtime`, `flarepunk-mcp`, `flarepunk-data` and `flarepunk-cache` in the account the user chose, and hands the grant to the Runtime's single-use `/install`. It writes nothing and logs no URL. See [docs/cloudflare-connect.md](docs/cloudflare-connect.md).
 
-| | Runtime (`apps/runtime`) | Cloud (`apps/cloud`) |
-|---|---|---|
-| Used by | CLI and MCP clients | Dashboard and MCP clients |
-| Who calls the Cloudflare API | A Worker in *your* account, using your API token as a Worker secret | The cloud Worker, using your Cloudflare OAuth grant |
-| Where metadata lives | Your D1 (`flarepunk`) | The operator's D1 (`flarepunk-cloud`) |
-| Agent auth | Bearer token from `flarepunk init`, or OAuth + PKCE against the runtime | Flarepunk's own OAuth server, with Cloudflare as the federated login ([ADR 0001](docs/adr/0001-cloud-is-mcp-authorization-server.md)) |
-| MCP | `flarepunk mcp` (stdio) or `POST /mcp` on the runtime | `POST /mcp` on cloud |
+The **runtime** owns everything after that. It refreshes its own grant (a public client has no secret, so no refresh needs to pass through Flarepunk), serves the dashboard's routes with its own bearer, and updates itself from signed **releases** through the user's grant. See [docs/install.md](docs/install.md) and [docs/releases.md](docs/releases.md).
 
-A runtime Project can be copied into cloud once with `flarepunk export` and the hosted MCP's `projects.import` ([details](docs/install.md#move-a-runtime-project-to-cloud)).
+The **MCP Worker** (`apps/mcp`) is the agent-facing front door in the same account. It forwards `/mcp` and the OAuth paths to the Runtime over a service binding, so an MCP client holds one URL, and it stores nothing. The dashboard shows that URL with a copy button, next to the opt-in relay that passes requests through Flarepunk in memory. See [docs/cloudflare-connect.md](docs/cloudflare-connect.md#agents-the-mcp-url-and-the-relay).
 
-Terms such as Account, Organization, Connection, Project and Resource are defined in [GLOSSARY.md](GLOSSARY.md).
+Terms such as Account, Runtime, Installation, Connection, Project and Resource are defined in [GLOSSARY.md](GLOSSARY.md). The reasoning behind the split is [ADR 0003](docs/adr/0003-user-owned-runtime.md).
 
 ## Repo layout
 
@@ -48,15 +56,15 @@ pnpm workspace. Requires Node ≥ 22 and pnpm 10.
 
 | Path | What it is |
 |---|---|
-| `apps/dashboard` | Static React + Vite UI (Kumo, Tailwind). Talks only to cloud and connect. Never holds a Cloudflare token. Dev server on `:5173`. |
-| `apps/runtime` | Worker installed in the user's account for the CLI and MCP. Serves `/v1` and `/mcp` and stores Projects in that account's D1. Dev on `:8787`. |
-| `apps/cloud` | Hosted Worker: Connect OAuth, orgs/projects, hosted MCP, activity, retention cron. The route and table allowlist is in `apps/cloud/src/allowlist.ts`. Dev on `:8788`. |
-| `apps/connect` | Preview/screenshot Worker for the overview frame (Browser Run + R2). Dev on `:8789`. |
-| `packages/core` | Schema, operations (with `version`/`scope`/`mcp` contract), packs, and D1 migrations (`migrations/runtime`, `migrations/cloud`). |
+| `apps/dashboard` | Static React + Vite UI (Kumo, Tailwind). Holds no Cloudflare token. |
+| `apps/runtime` | The Worker installed in the user's account: dashboard backend, `/v1`, `/mcp`, OAuth refresh, migrations, retention cron, self-update. |
+| `apps/cloud` | The stateless Worker: provisioner, entitlements and templates, feedback, the opt-in MCP relay. The route and table allowlist is `apps/cloud/src/allowlist.ts`. |
+| `apps/mcp` | The MCP front door in the user's account: forwards `/mcp` and the OAuth paths to the Runtime. No storage, no token. |
+| `packages/core` | Schema, operations (with `version`/`scope`/`mcp` contract), packs, the release manifest format, and D1 migrations (`migrations/runtime`, `migrations/cloud`). |
 | `packages/sdk` | Client generated from core (`pnpm generate`). |
-| `packages/cli` | `flarepunk` CLI: `init`, `call`, `mcp`, `connect`, `export`, `disconnect`. |
-| `scripts/` | `check-boundaries.mjs` (privacy lint), `create-mcp-oauth-client.mjs`, `cloudflare-connect-check.mjs`. |
-| `docs/` | Install, privacy, Connect and ADRs. |
+| `packages/cli` | `flarepunk` CLI: `init`, `call`, `mcp`, `connect`, `export`. |
+| `scripts/` | `check-boundaries.mjs` (privacy lint), `boundary-rules.mjs`, `release/` (build, sign, keygen), `oauth-public-client-test.mjs`. |
+| `docs/` | Install, privacy, Connect, self-hosting, releases and ADRs. |
 
 ## Getting started: local
 
@@ -66,20 +74,18 @@ pnpm install
 pnpm approve-builds   # approve esbuild and workerd
 ```
 
-### Dashboard (recommended)
+### Dashboard and first connect
 
-This runs cloud, connect and the dashboard. It needs a Cloudflare OAuth client.
+This runs cloud, the runtime and the dashboard. It needs a Cloudflare OAuth client and a seal key.
 
-1. Create a **private** Cloudflare OAuth client with the `authorization_code` and `refresh_token` grants.
-2. Register this redirect URI exactly: `http://localhost:5173/cloud/v1/connect/callback`.
-3. Allow **every** scope listed in `OAUTH_SCOPES` in `apps/cloud/wrangler.json`. If even one is missing, every login fails with `invalid_scope`.
-4. `cp apps/cloud/.dev.vars.example apps/cloud/.dev.vars` and set `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. Also set `OAUTH_TOKEN_AUTH_METHOD` if your client uses `client_secret_basic`.
-5. Optional: `TOKEN_ENCRYPTION_KEY` in the same file (32 random bytes, base64, e.g. `openssl rand -base64 32`). Without it, project fields stay plaintext locally. The hosted MCP also needs the `MCP_OAUTH_*` vars.
-6. `pnpm dev` starts cloud (`:8788`), connect (`:8789`) and the dashboard. Open http://localhost:5173 and choose **Connect Cloudflare**.
+1. `apps/cloud/wrangler.json` carries the local dev client id as the `OAUTH_PUBLIC_CLIENT_ID` var. That client is **private** (only its own account can authorize it) and secretless: `token_endpoint_auth_method: none`, the `authorization_code` and `refresh_token` grants, the redirect URI `http://localhost:5173/callback` exactly, and **every** scope listed in `OAUTH_SCOPES`. One missing scope fails every sign-in with `invalid_scope`. To drive a client of your own instead, set `OAUTH_PUBLIC_CLIENT_ID` in `.dev.vars` to override the var.
+2. `cp apps/cloud/.dev.vars.example apps/cloud/.dev.vars` and set `PROVISIONER_SEAL_KEY` (32+ random bytes). The var above supplies the client id; without both, every `/provision/v1/*` route answers `503`.
+3. The Vite dev server serves `/config.json` with `oauthClientId` and `oauthScopes` empty, because the hosted build's client id is not yours. To exercise first connect, fill both in `localConfig` in `apps/dashboard/vite.config.ts` with the dev client's id.
+4. `pnpm dev` starts cloud (`:8788`), the runtime (`:8787`) and the dashboard. Open http://localhost:5173 and choose **Connect Cloudflare**. `pnpm dev:mcp` runs the MCP Worker on `:8789`; it forwards to whatever `flarepunk-runtime` its service binding resolves to.
 
-In dev, Vite serves `/config.json` (cloud and connect on the dashboard's own origin) and proxies `/cloud` (including WebSockets) to `:8788` and `/connect/v1` to `:8789`. The connect Worker uses a **remote** Browser Run binding, so screenshots need `wrangler login`. Without it, the preview frame shows a skeleton and everything else still works.
+First connect also deploys a signed release, so it needs a `RELEASES_ORIGIN` that serves a manifest and both bundles (`apps/runtime` and `apps/mcp`). Build a tree from this repo with `node scripts/release/build.mjs` and sign it with a local key, or point `RELEASES_ORIGIN` at one you already published; without one, local dev exercises everything up to `/provision/v1/plan` and all of the runtime's own routes. Screenshots need a Browser Run binding and `wrangler login`; without one the preview card shows a skeleton and everything else works.
 
-Full details and scope gotchas: [docs/cloudflare-connect.md](docs/cloudflare-connect.md).
+Full details, the scope gotchas and the first-connect steps: [docs/cloudflare-connect.md](docs/cloudflare-connect.md).
 
 ### Runtime for CLI and MCP (no OAuth client needed)
 
@@ -94,154 +100,51 @@ CF_ACCOUNT_ID=...
 ```
 
 ```sh
-pnpm dev:runtime                              # applies runtime migrations to local D1, wrangler dev on :8787
+pnpm dev:runtime                              # wrangler dev on :8787
 curl http://127.0.0.1:8787/v1/projects        # 200, as owner, no token
 ```
 
 To use the CLI against it, write `~/.flarepunk/config.json` (mode 600) by hand with `"runtimeOrigin": "http://127.0.0.1:8787"` and any non-empty `"token"`. Local mode does not check the token. `flarepunk init` writes this file only for a deployed runtime.
 
-## Self-hosting on Cloudflare
+## Self-hosting
 
-### Dashboard + hosted MCP
+Both halves are yours to host: the front door (static dashboard, stateless provisioner, release tree) and a Runtime. Neither needs the other.
 
-> **Beta.** These steps are checked with `wrangler deploy --dry-run` against the example configs, but a full production deploy from this repo has not been run end to end yet. Open an issue if a step doesn't match what you see.
+- **Host the front door:** one D1 database for the operator tables, the dashboard as a Custom Domain, the cloud Worker as a route, a public OAuth client, a seal key and a published release tree (in Flarepunk's own setup, an R2 bucket behind a custom domain), plus the optional relay route if you want `mcp.flarepunk.com/<account>/mcp`. The cloud Worker itself binds no R2 bucket, no KV namespace and no Durable Object.
+- **Self-host a Runtime:** `flarepunk init` creates the database, deploys the Worker and writes one owner token. `init` currently stops at a leftover `wrangler d1 migrations apply` call; [docs/install.md](docs/install.md#self-hosted-cli-first) has the manual finish.
 
-Everything is served from one hostname, for example `flarepunk.example.com`, on a zone in your Cloudflare account. The dashboard is a **Custom Domain** on that hostname, so Cloudflare creates its DNS record and certificate. Cloud (`/cloud/*`, `/mcp`, `/oauth/*`, `/.well-known/oauth-*`) and connect (`/connect/v1/*`) are **routes** on the same hostname, and routes run in front of a Custom Domain Worker. One origin keeps the session cookie first-party.
-
-**1. Create the resources**
-
-```sh
-cd apps/cloud
-npx wrangler login
-npx wrangler d1 create flarepunk-cloud       # note the database_id
-npx wrangler r2 bucket create flarepunk-previews
-```
-
-**2. Create the production configs**
-
-Each app has a `wrangler.production.example.json`. Copy it to `wrangler.production.json` (gitignored) and replace `flarepunk.example.com`, `example.com` and the `database_id`:
-
-```sh
-for app in cloud connect dashboard; do cp apps/$app/wrangler.production.example.json apps/$app/wrangler.production.json; done
-```
-
-Optional, for the dashboard's **Send feedback** form: add a `send_email` binding named `SUPPORT_EMAIL` to the cloud config, and set the vars `SUPPORT_EMAIL_TO` and `SUPPORT_EMAIL_FROM`. Without all three, feedback is stored in D1 but not emailed.
-
-**3. Create the OAuth clients**
-
-- **Dashboard sign-in:** a private Cloudflare OAuth client, as in local dev, with the redirect URI `https://flarepunk.example.com/cloud/v1/connect/callback`.
-- **Hosted MCP** ([ADR 0001](docs/adr/0001-cloud-is-mcp-authorization-server.md)): a second client with the redirect URI `https://flarepunk.example.com/oauth/callback`. The script prints the request and sends nothing until you add `--apply`:
-  ```sh
-  MCP_CLIENT_URI=https://flarepunk.example.com node scripts/create-mcp-oauth-client.mjs
-  MCP_CLIENT_URI=https://flarepunk.example.com CF_API_TOKEN=... CF_ACCOUNT_ID=... node scripts/create-mcp-oauth-client.mjs --apply
-  ```
-
-**4. Set the secrets**
-
-```sh
-cd apps/cloud
-npx wrangler secret put OAUTH_CLIENT_ID          -c wrangler.production.json
-npx wrangler secret put OAUTH_CLIENT_SECRET      -c wrangler.production.json
-npx wrangler secret put TOKEN_ENCRYPTION_KEY     -c wrangler.production.json   # required: openssl rand -base64 32
-npx wrangler secret put MCP_OAUTH_CLIENT_ID      -c wrangler.production.json
-npx wrangler secret put MCP_OAUTH_CLIENT_SECRET  -c wrangler.production.json
-```
-
-If the Worker doesn't exist yet, `secret put` offers to create it. Keep `TOKEN_ENCRYPTION_KEY` safe: losing it makes sealed project details unreadable.
-
-**5. Deploy**
-
-```sh
-pnpm deploy:production    # cloud (migrations, then deploy), then connect, then the dashboard
-```
-
-Deploy the dashboard at least once before testing the cloud routes: its Custom Domain creates the hostname's DNS record.
-
-Or one at a time: `pnpm deploy:cloud`, `pnpm deploy:connect`, `pnpm deploy:dashboard`. The dashboard build ships `apps/dashboard/public/config.json`. Leave `cloudOrigin` and `connectOrigin` empty for the single-origin setup above. Optionally set `docsUrl` and `repoUrl` to show **Learn more** and **View on GitHub** on the sign-in screen.
-
-**6. Check it**
-
-- `https://flarepunk.example.com/` shows the sign-in screen.
-- `https://flarepunk.example.com/cloud/v1/connect/status` returns `{"status":"disconnected"}`.
-- `https://flarepunk.example.com/.well-known/oauth-authorization-server` returns the MCP OAuth metadata.
-- Sign in, launch a Project, then connect an MCP client to `https://flarepunk.example.com/mcp`.
-
-### Runtime for CLI and MCP
-
-This deploys `apps/runtime` to your account. Your Cloudflare token and your metadata stay in that account.
-
-```sh
-pnpm --filter flarepunk-runtime exec wrangler login   # log into the account that will own the data
-CLOUDFLARE_API_TOKEN=... pnpm --filter @flarepunk/cli exec flarepunk init --owner you@example.com
-```
-
-`init` does the following:
-
-- creates the `flarepunk` D1 database and writes its id into `apps/runtime/wrangler.json`
-- applies migrations
-- sets the Worker secrets `CF_API_TOKEN`, `CF_ACCOUNT_ID` and `BOOTSTRAP_TOKEN`
-- deploys the runtime
-- bootstraps one owner token into `~/.flarepunk/config.json` (mode 600)
-
-Bootstrap works only once, and only while `members` is empty. Then use the [CLI and MCP](#cli-and-mcp) commands.
-
-Never set `ALLOW_INSECURE_LOCAL` on a deployed runtime.
+Step by step, including the operator steps this repo does not automate: [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Privacy and security
 
-The full table-by-table account is in [docs/privacy.md](docs/privacy.md). The short version follows.
+The full account — every table, every key, what passes through and for how long — is in [docs/privacy.md](docs/privacy.md). The short version:
 
-**Principles**
-
-- **Record contents never get stored by Flarepunk.** This covers D1 rows, KV values, R2 objects, queue payloads, logs and secret values. With the runtime, they never leave your account. With hosted cloud, they pass through the Worker in memory and are never written to D1, KV, R2 or logs. D1 error text is not logged, because it can echo SQL or values.
-- **No token in the browser.** The dashboard never receives a Cloudflare access or refresh token, nothing goes in `localStorage`, and there is no endpoint that returns a Cloudflare token.
-- **Store as little as possible.** Flarepunk keeps Cloudflare resource ids and project wiring. Live state is read from the Cloudflare API at request time. From Cloudflare `/user`, only the sign-in email is read. Names are never stored.
-
-**Runtime**
-
-- The Cloudflare API token is a Worker secret in your account. CLI and MCP tokens are opaque bearer tokens, stored locally only in `~/.flarepunk/config.json` (mode 600).
-- Roles live in your D1 `members` table.
-
-**Cloud: encryption at rest**
-
-| Data | Protection |
-|---|---|
-| Dashboard refresh token, infra map cache, dashboard PKCE verifier | AES-GCM with a key derived (HKDF) from the HttpOnly session cookie. A D1 copy alone cannot open them. |
-| Agent (MCP) refresh token | AES-GCM with the `TOKEN_ENCRYPTION_KEY` Worker secret |
-| Project names, Workers, labels, previews, repo info, activity summaries | AES-GCM per column, with a key derived from `TOKEN_ENCRYPTION_KEY`. Lookups use a keyed HMAC. |
-| Session ids, OAuth codes and tokens Flarepunk issues | SHA-256 hashes only |
-| Email, org/membership rows, Cloudflare ids | Plaintext (needed for sign-in, invites and API calls) |
-
-**Retention.** A daily cron (`apps/cloud/src/retention.ts`) deletes the following:
-
-- expired OAuth artifacts
-- sessions idle 12 h or older than 7 days
-- stale invites
-- activity older than 90 days
-
-**Least privilege for agents.** Every operation in `packages/core` declares a `scope` (`read`, `write` or `destructive`) and an `mcp` flag. Only `mcp: true` operations become tools. Roles gate scopes; for example, an `operator` cannot run `destructive` operations. The runtime sends `x-flarepunk-contract`, and clients refuse to talk to an older Worker.
-
-**Enforced in CI-style checks.**
-
-- `scripts/check-boundaries.mjs` fails on any of these:
-  - token names in dashboard/connect code
-  - plaintext credential or record-content columns in cloud migrations
-  - writes to sealed tables that skip `sealField`/`sealForSession`
-  - any module outside a short allowlist that touches the Cloudflare token endpoint
-- `apps/cloud/src/privacy.test.ts` asserts that no plaintext secrets or project details are at rest.
-
-**Known gap.** Hosted Connect still proxies data requests through the cloud Worker in memory. Routing them through a runtime in the user's account would close that gap, but it is a design change.
+- **Your data stays in your Cloudflare account.** Projects, activity, settings and the Cloudflare grant are in your Runtime's D1 and KV. Flarepunk's servers hold no project data and no Cloudflare credentials.
+- **The only user data Flarepunk keeps is feedback you send**: the message, the context you attach and the email you type so we can reply.
+- **The grant passes through once.** On first connect the stateless provisioner sees your Cloudflare token, holds it in memory for seconds and writes nothing. Between the interactive steps the browser holds a sealed continuation that expires in ten minutes; the seal key is Flarepunk's, so the browser cannot read inside it.
+- **Agents reach your backend through a Worker in your account.** `flarepunk-mcp` forwards agent requests to your Runtime and keeps nothing; the dashboard shows its URL with a copy button. The opt-in relay `mcp.flarepunk.com/<account>/mcp` passes those requests through Flarepunk in memory, which is why the workers.dev URL comes first and the relay is labelled.
+- **No cookies and no token in the browser.** The dashboard authenticates to your Runtime with a short-lived bearer kept in memory, so closing the tab ends it. `scripts/boundary-rules.mjs` allows exactly three `sessionStorage` keys and one `localStorage` key, none of them a credential.
+- **Your Runtime owns your grant.** A public OAuth client has no secret, so refresh happens inside your account. The refresh token rotates on every use; one caller refreshes at a time; `invalid_grant` asks you to reconnect instead of retrying with a stale token.
+- **Sealed at rest.** Project names, Worker names, resource labels, preview names and URLs, repo details, activity summaries and the grant are AES-GCM under a `FIELD_KEY` the Runtime generated for itself inside `/install`. Flarepunk never sees that key.
+- **Signed updates.** Your Runtime updates itself from a manifest signed with the `prod-2026-12` Ed25519 key, whose private half exists only as a CI secret and in the operator's offline backup. A compromised release host cannot push code into your account without it.
+- **Designed to run comfortably within Cloudflare's free tier.** That is deliberately soft: we do not promise it is free.
+- **Guardrails are checked, not claimed.** `scripts/check-boundaries.mjs` fails on: a cloud binding other than the one D1 database; invocation logs turned on; a cloud migration that leaves a non-operator table behind; key material or a client secret in cloud source; `env.DB` in the provisioner or the relay; a token or browser-storage access in the MCP Worker; a browser-storage key outside the allowlist; a Cloudflare token endpoint reached from anywhere but the two allowed modules on each side; a project-table write that skips sealing; a credential-shaped log line in the runtime; and any real email address or account subdomain in committed source.
 
 ## CLI and MCP
 
 ```sh
 pnpm --filter @flarepunk/cli exec flarepunk call projects.list
 pnpm --filter @flarepunk/cli exec flarepunk mcp            # stdio MCP, forwards to your runtime
-pnpm --filter @flarepunk/cli exec flarepunk export --project <name> --out project.json
+pnpm --filter @flarepunk/cli exec flarepunk connect        # prints the dashboard's sign-in URL
+pnpm --filter @flarepunk/cli exec flarepunk connect status # reads FLAREPUNK_RUNTIME_URL and asks it for /health
+pnpm --filter @flarepunk/cli exec flarepunk export --project <id|name> --out project.json
 ```
 
-- Remote MCP on the runtime: `POST /mcp` with `Authorization: Bearer …`. A 401 points to `/.well-known/oauth-protected-resource`.
-- `export` writes a one-shot manifest (mode 0600, no runtime origin or token). An agent signed in to the hosted MCP can pass it to `projects.import`. See [docs/install.md](docs/install.md#move-a-runtime-project-to-cloud).
+- `flarepunk init --owner you@example.com` installs a self-hosted Runtime and bootstraps one owner token. See [docs/install.md](docs/install.md).
+- `flarepunk connect` does not sign in — Cloudflare consent needs a browser — so it points at `<dashboard>/connect`. `connect status` reports the version, schema and install state of the backend in `FLAREPUNK_RUNTIME_URL`. Disconnecting is a dashboard action too.
+- Agents use `https://flarepunk-mcp.<account>.workers.dev/mcp`, which the dashboard shows with a copy button. The Worker forwards to the Runtime over a service binding, and a 401 points to `/.well-known/oauth-protected-resource`, so an MCP client can register and authorize against the Runtime itself. The tools are the `/v1` operations plus `activity.list`, `architecture.get` and `database.query` (one read-only `SELECT`, at most 100 rows); every call writes one sealed activity row and stores no result.
+- The opt-in relay `https://mcp.flarepunk.com/<account>/mcp` is served by Flarepunk's front door (`apps/cloud/src/relay.ts`) and passes agent requests through Flarepunk in memory. A self-hosted front door adds that route itself.
+- `export` writes a one-shot manifest of a Project (mode 0600, no runtime origin or token).
 
 ## Development checks
 
@@ -249,7 +152,7 @@ pnpm --filter @flarepunk/cli exec flarepunk export --project <name> --out projec
 pnpm check        # boundary lint + SDK generation + typecheck across the workspace
 pnpm generate     # regenerate packages/sdk from packages/core
 pnpm test         # every *.test.ts, with Node's built-in runner
-node scripts/test.mjs apps/cloud   # tests under one path
+node scripts/test.mjs apps/runtime   # tests under one path
 ```
 
 Tests fake Cloudflare by injecting `fetch`, so they make no live API calls. CI (`.github/workflows/ci.yml`) runs `pnpm check`, `pnpm test` and the dashboard build, and fails if `packages/sdk` is out of date.
@@ -258,11 +161,13 @@ The boundary lint also rejects real email addresses and `*.workers.dev` account 
 
 ## Further docs
 
-- [docs/install.md](docs/install.md): runtime install for CLI and MCP, auth and the contract
-- [docs/privacy.md](docs/privacy.md): privacy boundary in full
-- [docs/cloudflare-connect.md](docs/cloudflare-connect.md): OAuth client setup, scopes, overview, previews and builds
+- [docs/install.md](docs/install.md): the runtime, auth, the contract and updates
+- [docs/privacy.md](docs/privacy.md): the privacy boundary in full
+- [docs/cloudflare-connect.md](docs/cloudflare-connect.md): the public OAuth client, first connect, scopes, the overview and previews
+- [docs/self-hosting.md](docs/self-hosting.md): hosting the front door and a Runtime
+- [docs/releases.md](docs/releases.md): the manifest, signing, rotation and publishing
 - [docs/worker-previews-model.md](docs/worker-previews-model.md): how Worker Previews are modeled
-- [docs/adr/](docs/adr/): architecture decisions, including [licensing](docs/adr/0002-licensing.md)
+- [docs/adr/](docs/adr/): architecture decisions, including [user-owned data](docs/adr/0003-user-owned-runtime.md) and [licensing](docs/adr/0002-licensing.md)
 - [GLOSSARY.md](GLOSSARY.md): domain language
 
 ## License
@@ -271,7 +176,7 @@ Flarepunk is open source. The repository has two licenses:
 
 | Path | License |
 |---|---|
-| `apps/*` (dashboard, cloud, connect, runtime) | [AGPL-3.0-only](LICENSE), with an attribution term in [NOTICE](NOTICE) |
+| `apps/*` (dashboard, cloud, runtime) | [AGPL-3.0-only](LICENSE), with an attribution term in [NOTICE](NOTICE) |
 | `packages/core`, `packages/sdk`, `packages/cli` | [Apache-2.0](packages/sdk/LICENSE) |
 
 **You can** use, self-host, modify and redistribute Flarepunk, including commercially. Building on the SDK, CLI or MCP tools carries no copyleft: your own code can use any license.

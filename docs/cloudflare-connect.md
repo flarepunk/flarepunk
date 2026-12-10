@@ -1,63 +1,158 @@
 # Cloudflare Connect
 
-Local overview reads one Cloudflare account through `apps/cloud`. That app is the only Flarepunk component that stores the OAuth refresh token. The token stays in its D1 `connections` row, sealed with a key derived from the HttpOnly session cookie, so the database alone cannot open it (see [Privacy boundary](privacy.md)). The cached architecture map in `infra_cache` is sealed the same way. `apps/dashboard` and `packages/cli` never receive an access token or a refresh token.
+Connect is how Flarepunk gets permission to read and change one Cloudflare account. The grant belongs to a backend in that account, not to Flarepunk: the dashboard asks Cloudflare for a code, a Worker in your own account exchanges it, and the refresh token lives in that Worker's D1 from then on. Flarepunk's own Worker takes part once, during first connect, and keeps nothing.
 
-There is no endpoint that hands out a Cloudflare token. From Cloudflare `/user`, only the sign-in email is read; it is the username. Names are never read or stored.
+There is no endpoint that hands out a Cloudflare token, on either side. From Cloudflare `/user` only the id is read; the name is never read and the email is never stored.
+
+## The client: public, no secret
+
+Sign-in uses one **public** OAuth client: `token_endpoint_auth_method: none` with PKCE S256. A public client has no client secret, which is the whole point — a secret would have to live on a server Flarepunk controls, and every refresh would then pass through Flarepunk.
+
+Two registrations exist: the production client, which is public and carries the `https://app.flarepunk.com/callback` redirect, and a private client for local development that accepts only `http://localhost:5173/callback`. Neither has a secret. Both ids are public values, and the repo ships each one where that side reads it:
+
+| Where | Name | Which client | Used by |
+|---|---|---|---|
+| `apps/dashboard/public/config.json` (and the dev server's `/config.json`) | `oauthClientId`, `oauthScopes` | production | The browser, to build the authorize URL (`apps/dashboard/src/runtime-session.ts`) |
+| `apps/cloud/wrangler.json` | `OAUTH_PUBLIC_CLIENT_ID` | dev | The provisioner's code exchange in local dev (`apps/cloud/src/provisioner/oauth.ts`). A self-hosted or production front door sets its own client there |
+| `apps/cloud/.dev.vars` | `OAUTH_PUBLIC_CLIENT_ID` | any | Optional override, for example to drive a local Worker with the production client |
+| `apps/runtime/wrangler.json`, set at install | `OAUTH_CLIENT_ID` | whichever client the install used | The runtime's own exchange and refresh (`apps/runtime/src/signin.ts`, `apps/runtime/src/grant.ts`) |
+
+## First connect
+
+Nothing exists in the account yet, and the browser cannot call the Cloudflare API, so the stateless provisioner (`apps/cloud/src/provisioner/`) does the one-time work. Every step is a `POST`; the OAuth code and the tokens never travel in a URL.
+
+1. **Authorize.** The dashboard creates a PKCE verifier and `state`, keeps them in `sessionStorage` under `fp-oauth-pending`, and redirects to `https://dash.cloudflare.com/oauth2/auth` with the client id and the scope list.
+2. **Exchange.** Cloudflare returns to `/callback`. The browser posts `{code, codeVerifier, redirectUri}` to `/provision/v1/exchange`. The provisioner exchanges it as the public client (no secret), reads `GET /accounts` and `GET /user`, and returns `{continuation, accounts}`. The continuation is the tokens, sealed with AES-GCM under `PROVISIONER_SEAL_KEY` and valid for ten minutes (`apps/cloud/src/provisioner/seal.ts`). The browser holds it in memory.
+3. **Choose an account.** Cloudflare's consent screen lets the user authorize more than one account. With one, the flow continues; with several, the browser asks which one.
+4. **Plan.** `/provision/v1/plan` inspects the account read-only and reports each resource as `missing`, `ours` (the installation marker agrees), `adoptable` (no marker but it looks like ours — a D1 with the runtime schema, a Worker tagged `flarepunk`) or `conflict` (somebody else's). A conflict stops the flow before any write; an adoptable resource needs one confirmation in the UI.
+5. **Apply.** `/provision/v1/apply` streams NDJSON progress and does the writes in order: `workers.dev` subdomain, D1 `flarepunk-data`, KV `flarepunk-cache`, upload `flarepunk-runtime` with its bindings, cron trigger and `INSTALL_CHALLENGE`, then call the runtime's `/install`, then upload `flarepunk-mcp` with a service binding. Each step checks before it creates, so a rerun resumes where it stopped.
+6. **Install.** `/install` is single use. It checks `sha256(nonce) === INSTALL_CHALLENGE`, applies the bundled migrations, verifies the access token belongs to the user it was told about, generates `FIELD_KEY` and `BOOTSTRAP_TOKEN` itself, writes the installation marker and the owner row, seals the grant, and returns a runtime bearer. A second call returns `410 already_installed`.
+
+The provisioner writes nothing to its own storage. `scripts/check-boundaries.mjs` fails if any file under `apps/cloud/src/provisioner` references `env.DB`, and the cloud Worker binds no KV, R2, queue or Durable Object at all.
+
+## Returning sign-in and refresh
+
+Once the backend exists, the dashboard talks to it directly.
+
+- The browser keeps the backend URL in `localStorage` (`fp-runtime-url`) and posts the code to the runtime's `POST /auth/exchange`. The runtime does the PKCE exchange, requires the Cloudflare user to be the owner (`cf:<id>`), persists the rotated refresh token *before* using the access token, and returns a bearer that the browser keeps in memory only.
+- A browser with no stored URL goes through first connect again; `/provision/v1/plan` reports the existing installation, and the flow ends by sending the user back through sign-in against the runtime it found. `POST /provision/v1/lookup` answers the same question without a plan (`apps/cloud/src/provisioner/map.ts`), and `/callback` asks it whenever the browser has no stored URL, so an account that already owns a backend goes straight to a sign-in instead of a second setup run (`apps/dashboard/src/provision-flow.ts`).
+- `POST /auth/renew` trades a live bearer for a fresh one and revokes the old.
+
+Refresh safety (`apps/runtime/src/grant.ts`):
+
+- Cloudflare rotates the refresh token on every refresh, and reusing an old one after the roughly 30–60 second grace window revokes the whole chain.
+- Exactly one caller refreshes at a time, through a conditional-upsert lease on `settings.grant_refresh_lock`. The others wait and re-read the stored access token.
+- The rotated refresh token is persisted before the new access token is returned or used.
+- `invalid_grant` is final: the runtime sets `reconnect_required`, and the dashboard answers it by clearing the session and routing to `/connect`.
+- The daily cron forces one refresh (`apps/runtime/src/index.ts`), so the grant never idles for more than a day. The idle lifetime itself is still being measured: the test grant is live, and the re-runs happen 24 hours and 7 days after the operator approves it; see [privacy.md](privacy.md#open-items).
+
+To revoke, remove the authorization in the Cloudflare dashboard under Manage OAuth authorizations, or delete the backend's resources in the account. Disconnecting a Worker is not revoking: `/connect/worker/clear` clears the selected Worker only, so another Worker can be picked without signing in again.
+
+## Agents: the MCP URL and the relay
+
+First connect uploads a second Worker, `flarepunk-mcp`, next to the runtime. Agents talk to it, not to the runtime: it forwards `/mcp`, `/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and `/oauth/token` over a service binding and answers 404 for everything else (`apps/mcp/src/index.ts`). It has no storage binding and no secret of its own.
+
+The dashboard shows the exact URL with a copy button, on the Agent screen and on the connect screen (`apps/dashboard/src/screens/mcp-endpoint.tsx`):
+
+```
+https://flarepunk-mcp.<account>.workers.dev/mcp
+```
+
+The URL is derived from the stored backend URL by swapping the `flarepunk-runtime.` label for `flarepunk-mcp.` (`apps/dashboard/src/mcp-endpoint.ts`). A backend on any other hostname — a custom domain, a local `wrangler dev` — has no derivable URL, and the screen says so instead of guessing one.
+
+The MCP Worker sends two headers with each forwarded request: `x-flarepunk-front-door`, the origin the agent used, and `x-flarepunk-installation`, the installation id both Workers were uploaded with. The runtime advertises that origin as its OAuth issuer and as the `resource_metadata` base only when the installation id matches its own, in constant time (`apps/runtime/src/http.ts`). That is why an MCP client registers and authorizes against this URL and still ends up approving on the backend the dashboard has stored.
+
+Below it the same screen offers the opt-in **relay**, `https://mcp.flarepunk.com/<account>/mcp`, with the disclosure: *Requests pass through Flarepunk in memory; use the workers.dev URL to avoid this.* The relay (`apps/cloud/src/relay.ts`) is stateless, writes one log line with the response status (or `relay_failed`) and nothing else, strips the client's network headers and never adds the front-door header, so the runtime still advertises the MCP Worker's own URL. Flarepunk's front door serves it on `mcp.flarepunk.com`; a self-hosted front door adds that route itself. The workers.dev URL is the recommended one: it is the URL the client reached and the URL the runtime advertises, with no third party in between.
+
+The tools behind that URL are the `/v1` operations that carry `mcp: true`, plus `activity.list`, `architecture.get` and `database.query` — one read-only `SELECT` against a D1 database listed in the selected Worker's scanned architecture, at most 100 rows (`apps/runtime/src/mcp.ts`). Every tool call writes one sealed `activity` row and stores no result. While a migration has failed or the schema is ahead, a write tool is refused and reads keep working.
 
 ## Local dev
 
-1. Create a private Cloudflare OAuth client with grant types `authorization_code` and `refresh_token`.
-2. Register this redirect URI exactly: `http://localhost:5173/cloud/v1/connect/callback`.
-3. Allow every scope in `apps/cloud/wrangler.json` (`OAUTH_SCOPES`) on the OAuth client, including `workers-r2.read` and **Workers Edit** (`workers-scripts.edit`). A client that does not allow a requested scope fails login with `invalid_scope` for every user. Creating a hello-world Worker on first launch needs `workers-scripts.edit`. There is no `workers-scripts.write` in the OAuth picker. D1 cell edits need `d1.write`. KV value edits and key deletes need `workers-kv-storage.write`. Vectorize Explore needs `vectorize.read`. R2 bucket stats need `analytics.read` or `account-analytics.read`. Add those to the client first, then add them to `OAUTH_SCOPES`, then restart the cloud worker. R2 listing and previews need `workers-r2.read`.
-4. Copy `apps/cloud/.dev.vars.example` to `apps/cloud/.dev.vars` and set `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`. Cloudflare registers each OAuth client with either `client_secret_post` (the default assumed here) or `client_secret_basic` token auth; if the token exchange fails with `invalid_client` naming the other method, set `OAUTH_TOKEN_AUTH_METHOD` in `.dev.vars` / wrangler vars to match what the client was actually registered with, instead of guessing in code.
-5. Run `pnpm dev`. The dashboard is `http://localhost:5173`. Vite proxies `/cloud` to the cloud worker on port `8788`, and `/connect/v1` to the preview worker on port `8789`. The dashboard route `/connect` stays on Vite so the OAuth return does not hit the preview worker.
+This runs cloud, the runtime and the dashboard. It needs a Cloudflare OAuth client and a seal key.
 
-The overview frame asks `GET /connect/v1/preview`. That worker reads the session cookie, asks cloud for the scanned public URL, and does not accept a URL from the browser. It stores a 1200×675 JPEG in R2 for 15 minutes and serves that object on later requests only when the public URL still returns a success status. An error from that URL, such as 401 or 404, drops the cached JPEG and returns that status. Leave `connectOrigin` empty so the image stays on the dashboard origin. A missing Browser Run binding, a private host, or a failed shot keeps that skeleton. The skeleton shows a status code only when the Worker itself is down (HTTP 500 or higher). A 404 from the preview image is a missing shot, not a warning. Browser Run quick actions need `wrangler login` and a remote browser binding. No cookies are sent to the customer site.
+1. `apps/cloud/wrangler.json` carries the dev client id as the `OAUTH_PUBLIC_CLIENT_ID` var. That client is private and secretless: `token_endpoint_auth_method: none`, the `authorization_code` and `refresh_token` grants, and the redirect URI `http://localhost:5173/callback` exactly.
+2. It must allow **every** scope listed in `apps/cloud/wrangler.json` (`OAUTH_SCOPES`), including `offline_access`. If even one is missing, every sign-in fails with `invalid_scope`.
+3. `cp apps/cloud/.dev.vars.example apps/cloud/.dev.vars` and set `PROVISIONER_SEAL_KEY` — any long random string (`openssl rand -base64 32`). It seals the continuation; rotating it only invalidates continuations in flight. To use a client of your own, set `OAUTH_PUBLIC_CLIENT_ID` here as well, which overrides the var.
 
-Open Connect and choose **Connect Cloudflare** to grant OAuth access to one Cloudflare account. That grant is not a project's primary Worker. After a grant, `/` restores the last opened Worker when that Worker still exists on the account. If it does not, the first project opens. If there are no projects, `/` stays on first-run and shows **Launch your first project**: pick an existing Worker or create a hello-world Worker (`workers-scripts.edit`, dashboard **Workers Edit**). A project that exists without a primary Worker opens the dashboard; change or clear the Worker from Settings. The `/connect` picker is for changing a project's Worker later, not first launch. The page reads `https://www.cloudflarestatus.com/api/v2/incidents/unresolved.json` (not the RSS feed, which includes resolved incidents and no component list). A banner appears only when an unresolved incident names API, Dashboard, Account Management, or Workers. A data-center-only incident stays hidden. A failed status lookup stays hidden too. The overview replaces the empty state with that Worker's bindings, routes, and the first D1 database when Cloudflare returns one. Missing analytics and source stay hidden or say unavailable. The Worker inspector Logs tab reads stored Workers Logs through `GET /cloud/v1/connect/workers/logs` (Observability telemetry query, last hour first, `offset` for older pages). Live streaming is `GET /cloud/v1/connect/workers/logs/live` as a WebSocket: cloud prepares Cloudflare live-tail (or a classic script tail) and proxies events. The dashboard never receives a Cloudflare `wsUrl` or access token. The browser must send the session cookie from `DASHBOARD_ORIGIN`. Idle (~45s without a client ping) and a 15-minute cap close both sockets. Observability query/live-tail may ask to reconnect if the grant lacks Workers Observability Write; classic tail uses Workers Editor. The overview Deployments control lists this Worker’s recent deployments (fetch on open). Rollback on a non-current Worker row confirms, then creates a 100% deployment of that version; bindings and data are not reverted, and `force` is not sent. Branch previews are list-only. If Version URLs are off, the list can enable them (`POST .../scripts/{script}/subdomain` with `previews_enabled`, without changing `workers.dev`).
+   There is no client secret to set. Without a client id and the seal key, every `/provision/v1/*` route answers `503 provisioner_not_configured`.
+4. The Vite dev server serves `/config.json` with `oauthClientId` and `oauthScopes` empty, because the hosted build's client id is not yours. To exercise first connect locally, fill both in `localConfig` in `apps/dashboard/vite.config.ts` with the dev client's id.
+5. `pnpm dev` starts cloud (`:8788`), the runtime (`:8787`) and the dashboard (`:5173`). Vite proxies `/provision`, `/cloud/v1/feedback`, `/cloud/v1/entitlements` and `/cloud/v1/templates` to the cloud Worker. Connect calls are never proxied: the dashboard calls the runtime at its own URL, so a locally running runtime needs `http://localhost:5173` in `DASHBOARD_ORIGINS` (it already is, in `apps/runtime/wrangler.json`). `pnpm dev:mcp` runs the MCP Worker on `:8789`; it forwards to whatever `flarepunk-runtime` its `RUNTIME` service binding resolves to.
 
-Worker Previews are branch environments from `npx wrangler preview` under the selected Worker. The overview lists them with `GET /accounts/{account}/workers/workers/{worker}/previews`. The same Worker record supplies `preview_url_suffix` when `previews_enabled` is true. That pattern is shown in the Previews menu and is not loaded as a branch. A live read with the current grant succeeded, so `workers-scripts.read` is not added. The OAuth client rejects that scope. A 403 from the previews route asks for a reconnect instead of showing an empty list. Screenshot requests pass a preview name, not a URL. The cloud worker resolves the host.
+First connect also needs a **signed release** to deploy: the provisioner fetches `RELEASES_ORIGIN/manifest.json` (default `https://releases.flarepunk.com`, override in `.dev.vars`), verifies the signature, and downloads both bundles. Build a tree from this repo with `node scripts/release/build.mjs`, sign it with a local key and serve it as `RELEASES_ORIGIN` (the procedure is in [Releases](releases.md)); without one, local dev exercises everything up to `/provision/v1/plan` and the runtime's own routes.
 
-CDN columns need `dns.read` and `zone-settings.read`. DNS record create/update/delete needs `dns.write` (dashboard **DNS Edit**). Canonical host (Single Redirects) needs `dynamic-redirect.read` and `dynamic-redirect.write`. Access applications need `access-app.read`. Add those on the OAuth client, then reconnect. A grant without them still loads the architecture page. Zero Trust and CDN cells say unavailable or ask for a reconnect instead of failing the scan. Private network routes are included only when a tunnel route hostname matches a scanned host. That call has no confirmed read scope, so a 403 asks to reconnect rather than guessing a scope.
+Screenshots need Browser Run. Locally the runtime has no `BROWSER` binding unless you add one, and `/connect/preview` then answers `404 no_screenshot`, which the dashboard draws as its skeleton. A remote browser binding needs `wrangler login`.
 
-The Code screen (`/code`) links one Artifacts or GitHub repo to the selected Worker. `GET /cloud/v1/connect/repo` reads the D1 `project_repos` row. Import, link, builds, branches, preview, and README go through `/cloud/v1/connect/repo*`. `OAUTH_SCOPES` requests `artifacts.read`, `artifacts.write`, `workers-ci.read`, and `workers-ci.write`, confirmed against `GET /client/v4/oauth/scopes` on the real account (not `artifacts.edit` or `workers-builds.edit`, which were earlier guesses and do not exist). Every write path on `/cloud/v1/connect/repo*` still returns `reconnect` on a 401 or 403 instead of failing the scan, same as the rest of Connect.
+## Scopes
 
-`artifacts.read` is a real, valid scope id. The first `invalid_scope` error naming it was correct and specific: the scope existed, the OAuth client just wasn't configured to allow it yet. Add scopes to the client before adding them to `OAUTH_SCOPES`, in this order:
+The scope list is `OAUTH_SCOPES` in `apps/cloud/wrangler.json` and `apps/cloud/wrangler.production.example.json`; the dashboard requests the same list from `/config.json`. The provisioner requests none of them itself — it uses whatever the code was issued for — which is why the client and the list have to agree.
 
-1. Call `GET https://api.cloudflare.com/client/v4/oauth/scopes` with an API token on the target account and search the result for an entry whose `name` mentions Artifacts or Workers CI. Use its `id` field verbatim.
-2. Add the id to the OAuth client's `scopes` array: `PATCH /accounts/{account_id}/oauth_clients/{client_id}` with an API token holding the `OAuth Client Write` permission (labeled "OAuth App Registrations" or similar in the dashboard's permission picker -- a token with just `artifacts.write` does not grant this; that scope controls Artifacts repo content, not OAuth client configuration). Or edit the client's scope picker in the dashboard directly.
-3. Re-read the client (`GET /accounts/{account_id}/oauth_clients/{client_id}`) and confirm every requested id is present before reconnecting -- reconnecting one scope short fails the same way on the missing one.
+The rule that has cost the most time: **add the scope to the OAuth client first, confirm it on the client, then add it to `OAUTH_SCOPES`, then reconnect.** Adding it to the list first breaks every sign-in with `invalid_scope` for every user.
 
-Only then add the id to `OAUTH_SCOPES` here and reconnect. Zip upload, custom CI, and multiple Workers per branch are not wired.
+To find a scope id, ask the catalog rather than guessing:
 
-The overview hero shows a **Free Tier Eligible** label when every detected Worker and bound service in the project fits Workers Free limits; otherwise no label is shown. `GET /cloud/v1/connect/free-tier` (`apps/cloud/src/free-tier.ts`) checks config (no dispatch namespaces, worker loaders, Containers, or key-value-backed Durable Objects; `cpu_ms` ≤ 10; ≤ 5 cron triggers) and this project's usage since 00:00 UTC (month-to-date for R2): Worker requests, KV ops and storage, D1 rows and size, R2 ops and storage, Durable Object requests and duration, Queue ops, plus account-wide Workers AI neurons and Browser Run time when those are bound. It is an estimate, not a hard limit: Free limits are account-wide, and services whose usage can't be read don't block the label. Cloudflare OAuth has no grantable billing scope, so the dashboard does not show account spend.
+1. `GET https://api.cloudflare.com/client/v4/oauth/scopes` with an API token on the target account, and search the result for the entry whose `name` matches. Use its `id` verbatim.
+2. Add the id to the client's scope list: `PATCH /accounts/{account_id}/oauth_clients/{client_id}` with a token holding the OAuth Client Write permission (the dashboard's permission picker calls it "OAuth App Registrations"; an `artifacts.write` token does not grant it). Or use the client's scope picker in the dashboard.
+3. Re-read the client with `GET /accounts/{account_id}/oauth_clients/{client_id}` and confirm every id is there before signing in again. One missing scope fails the same way.
 
-The CLI prints the login URL. `flarepunk connect status` only works for a request that already has the session cookie, so use the dashboard for the grant.
+What each write scope is for:
 
-Revoke the grant in the Cloudflare dashboard under Manage OAuth authorizations. Log out deletes the stored row and clears the cookie. It does not call Cloudflare. Disconnect worker clears only the selected Worker and its cache. The grant stays, so another Worker can be chosen without signing in again.
+| Scope | What needs it |
+|---|---|
+| `workers-scripts.edit` | Creating a hello-world Worker on first launch, the runtime's own auto-update, and Worker config edits. The picker labels it **Workers Edit**. There is no `workers-scripts.write` in the picker; that is an API-token permission name. |
+| `workers-scripts.metadata_read` | Listing Workers and reading their settings. Without it the Worker list and the scan fail. |
+| `d1.write` | Creating and migrating `flarepunk-data`, and D1 cell edits. |
+| `workers-kv-storage.write` | KV value edits and key deletes. |
+| `workers-r2.read` | R2 listing, object view and download. |
+| `analytics.read` | R2 bucket stats, and the usage the free-tier label reads. |
+| `vectorize.read` | Vectorize Explore. |
+| `dns.read`, `zone-settings.read` | The CDN columns. |
+| `dns.write` | DNS record create, update and delete (**DNS Edit**). |
+| `dynamic-redirect.read`, `dynamic-redirect.write` | Canonical host (Single Redirects). |
+| `access-app.read` | Access applications. |
+| `artifacts.read`, `artifacts.write`, `workers-ci.read`, `workers-ci.write` | The Code screen: repo link, builds, branches, preview and README. Confirmed against the catalog, not guessed. |
+| `offline_access` | The refresh token. Cloudflare adds it to a public client automatically; keep it in the list. |
 
-## Overview source, previews, and builds
+`workers-scripts.read` is not requested: this client rejects it, and a live read of Worker Previews worked without it. A 403 from a route asks for a reconnect instead of showing an empty list, so a grant missing one of these still loads the architecture page; the affected cell says unavailable.
 
-`/` is the product surface. The resolved connected header has no Read only badge. Skeleton, disconnected, and empty panels still say Read only. Creating a preview mutates the customer Cloudflare account. Isolating D1 or R2 would too; that path is not run.
+## The overview after a grant
 
-The header source group shows a provider logo and label (GitHub, Artifacts, Wrangler, or Not connected) and the production branch when `project_repos` exists. Edit opens an in-place modal to link GitHub or Artifacts, or to clear the link. Clear is `POST /cloud/v1/connect/repo/unlink`. It deletes the `project_repos` row only. Import and link do not delete that row.
+Everything below is served by the runtime at `/connect/*` with a runtime bearer, on the runtime's own grant (`apps/runtime/src/connect/router.ts`).
 
-Previews merges wrangler named previews (`GET /accounts/{account}/workers/workers/{worker}/previews`) with Workers Builds branch rows. Dedupe is by name, slug, and URL. A version URL pattern is not a branch. `GET /cloud/v1/connect/builds/current` is the build-status poll. The header shows a line only while a Workers Build is running, and hides it when idle. Wrangler in-flight uploads are not a second source.
-
-New preview from branch is shown only when a repo is linked. The dashboard posts `POST /cloud/v1/connect/repo/branches/{name}/preview` and expects 202, then the same Builds poll. The cloud worker does not call `POST /workers/scripts/{name}/builds`. The trigger chain is worker tag, preview trigger, then `POST /accounts/{id}/builds/triggers/{trigger_uuid}/builds` with `{ branch }`.
+- **`/`** opens the last selected Worker while it still exists, otherwise the first Project, otherwise first-run. The selected Worker is a settings key, not a session.
+- **Architecture.** `GET /connect/architecture` reads the Worker's bindings, routes, hosts and zone settings and caches the map in KV for 7 days (`infra:<scriptName>`, sealed). `GET /connect/architecture/live` adds the live zone, DNS and edge reads. A failed read shows a partial page and asks for a reconnect.
+- **Status page.** The dashboard reads `https://www.cloudflarestatus.com/api/v2/incidents/unresolved.json` (not the RSS feed) and shows a banner only for an unresolved incident naming API, Dashboard, Account Management or Workers. A failed lookup stays hidden.
+- **Logs.** `GET /connect/workers/logs` reads stored Workers Logs (last hour first, `offset` for older pages). Live tail is a WebSocket: the browser first calls `POST /connect/ws-ticket` for a single-use, 30-second ticket, then opens `/connect/workers/logs/live?...&ticket=…`, because a browser cannot set headers on an upgrade. Idle (~45 s without a client ping) and a 15-minute cap close both. The dashboard never receives a Cloudflare `wsUrl` or access token.
+- **Deployments.** `GET /connect/deployments` lists recent deployments. Rollback confirms, then creates a 100% deployment of that version; bindings and data are not reverted and `force` is not sent. `POST /connect/deployments/version-urls` can enable preview URLs without touching `workers.dev`.
+- **Previews.** `GET /connect/previews` merges wrangler named previews with Workers Builds branch rows, deduped by name, slug and URL. A version URL pattern is shown but not loaded as a branch. Creating a preview from a branch is offered only when a repo is linked: the runtime posts to the branch preview route, expects 202, then polls `GET /connect/builds/current`.
+- **Screenshots and icons.** `GET /connect/preview?preview=<slug>` captures a 1200×675 JPEG of the resolved public URL. The URL is always resolved server-side — from the infra map for production, from the preview resolver for a slug — and never taken from the request. The JPEG is cached in KV for 24 hours and served stale after 6 while it refreshes in `ctx.waitUntil`; the bytes are written only when they changed, which keeps writes far below KV's free limit. One capture runs per key at a time. A Browser Run `429` (the free plan's daily browser minutes) or a timeout serves the cached copy, or a `404` the dashboard draws as its skeleton. `GET /connect/icon?script=<name>` caches the site favicon for a day.
+- **Data views.** `/connect/database`, `/connect/kv`, `/connect/vectorize` and `/connect/r2/*` read through the grant at request time and cap what they return. R2 objects and images reach the dashboard as blobs through `connectFetch`, because an `<img>` cannot send a bearer.
+- **Code screen.** `GET /connect/repo` reads the `project_repos` row. Link, unlink, import, builds, branches, preview and README go through `/connect/repo*`. Zip upload, custom CI and multiple Workers per branch are not wired.
+- **Free tier label.** `GET /connect/free-tier` (`apps/runtime/src/connect/free-tier.ts`) shows **Free Tier Eligible** when every detected Worker and bound service in the Project fits Workers Free limits: config checks (no dispatch namespaces, worker loaders, Containers or key-value-backed Durable Objects; `cpu_ms` ≤ 10; ≤ 5 cron triggers) plus this Project's usage since 00:00 UTC, month-to-date for R2. It is an estimate, not a limit: Free limits are account-wide, and a service whose usage cannot be read does not block the label. Cloudflare OAuth has no grantable billing scope, so the dashboard never shows account spend.
+- **Teardown.** `/connect/teardown/plan` and `/connect/teardown` list what deleting a Project would remove, then do it after a confirmation.
 
 ## Isolation and seed (stopped)
 
-After a branch is chosen, the modal offers Default vs Isolated D1/R2. Copy from production is a checkbox, off by default, labeled as production data (PII). Isolated is disabled. Default starts the Builds preview only.
+After a branch is chosen, the modal offers Default vs Isolated D1/R2. Copy from production is a checkbox, off by default, labelled as production data. Isolated is disabled.
 
-Default does not attach production D1 or R2. Builds previews do not inherit production bindings. Those ids are reused only if the branch Wrangler `previews` block already binds them. Durable Objects and Containers are auto-isolated by Cloudflare. D1, R2, KV, queues, Vectorize, and secrets are not.
+Default starts the Builds preview only, and does not attach production D1 or R2: Builds previews do not inherit production bindings, and those ids are reused only if the branch's Wrangler `previews` block already binds them. Durable Objects and Containers are auto-isolated by Cloudflare; D1, R2, KV, queues, Vectorize and secrets are not.
 
-Isolated D1/R2 is not implemented. Workers Builds cannot attach custom D1 or R2 to the preview it creates. Evidence, checked 2026-11-03 against public docs (no API token in this repo, so `GET /client/v4/oauth/scopes` was not called):
+Isolated D1/R2 is not implemented. `apps/runtime/src/connect/provision.ts` refuses `mode: "isolated"` with `builds_cannot_bind_d1_r2` and creates no databases or buckets. Workers Builds cannot attach a custom D1 or R2 to the preview it creates. Evidence, checked 2026-11-03 against public docs:
 
-- `POST /accounts/{account_id}/builds/triggers/{trigger_uuid}/builds` accepts `branch`, `commit_hash`, and optional `seed_repo` (at most two file overrides). No bindings field. https://developers.cloudflare.com/api/resources/workers_builds/subresources/triggers/methods/create_build/
-- Builds `previews_base_config` is build command, deploy command, root directory, and build-time environment variables. Runtime bindings are documented as the Wrangler `previews` block. https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/
-- `npx wrangler preview` has no binding override. D1 isolates only with a different `database_id` in that block. R2 isolates only with a different `bucket_name`. https://developers.cloudflare.com/workers/previews/configuration/ and https://developers.cloudflare.com/workers/previews/resources/
+- `POST /accounts/{account_id}/builds/triggers/{trigger_uuid}/builds` accepts `branch`, `commit_hash` and an optional `seed_repo` (at most two file overrides). No bindings field. https://developers.cloudflare.com/api/resources/workers_builds/subresources/triggers/methods/create_build/
+- Builds `previews_base_config` is build command, deploy command, root directory and build-time environment variables. Runtime bindings come from the Wrangler `previews` block. https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/
+- `npx wrangler preview` has no binding override. D1 isolates only with a different `database_id` in that block; R2 only with a different `bucket_name`. https://developers.cloudflare.com/workers/previews/configuration/ and https://developers.cloudflare.com/workers/previews/resources/
 
-`seed_repo` could rewrite `wrangler.json` for one build. That is still the `previews` block. A bad rewrite would fail the build or leave new databases unbound. `apps/cloud/src/provision.ts` refuses `mode: "isolated"` with `builds_cannot_bind_d1_r2` and does not create D1 databases or R2 buckets. KV, queues, Vectorize, and secrets are not cloned. Copy does not run inside `handleConnect` or the architecture scan.
+`seed_repo` could rewrite `wrangler.json` for one build. That is still the `previews` block, and a bad rewrite would fail the build or leave new databases unbound.
 
-`d1.write` is new. It is not in `OAUTH_SCOPES` or `DEFAULT_SCOPES`. D1 cell edits already need it, and any future create or import would too. `workers-r2.read` is the only R2 scope in the grant. A future bucket create or object copy would need a write id. `workers-r2.write` matches the `workers-kv-storage.write` shape but was not confirmed against `GET /client/v4/oauth/scopes`. `workers-scripts.write` is an API-token permission name. The OAuth picker shows **Workers Read** / **Workers Edit**, which are `workers-scripts.metadata_read` and `workers-scripts.edit`. This client already rejects `workers-scripts.read`. Order stays: add the id on the OAuth client, confirm it on the client, then add it to `OAUTH_SCOPES`, then reconnect. Adding it here first breaks every login with `invalid_scope`.
+## Operator steps this repo does not automate
+
+These are manual and one-time. No script here performs them, for Flarepunk's own front door or for a self-hosted one:
+
+- **Create the OAuth clients.** The production client is promoted to public (`token_endpoint_auth_method: none`) with the full scope list and the `https://app.flarepunk.com/callback` redirect. A public client needs `flarepunk.com` domain verification on the account that owns it, and the promotion cannot be undone. Local development uses a second, private client limited to `http://localhost:5173/callback`.
+- **Verify the `flarepunk.com` domain** in the Cloudflare account that owns the client.
+- **Generate the release signing key** (`node scripts/release/keygen.mjs` prints the public half), put its public half in `RELEASE_PUBLIC_KEYS` under a `keyId`, paste the private half into the `RELEASE_SIGNING_KEY` CI secret, and keep an offline copy.
+- **Publish the release tree** to `releases.flarepunk.com`: bundles first, `manifest.json` last, so no runtime ever sees a manifest naming a bundle that is not there yet. The build names both bundles, `apps/runtime` and `apps/mcp`. The publish job in `.github/workflows/release.yml` does this on a tag; [Releases](releases.md) has the bucket, the token and the cache headers.
+- **Deploy the MCP relay** if you want `mcp.flarepunk.com/<account>/mcp`: add the `mcp.flarepunk.example.com` custom domain from `apps/cloud/wrangler.production.example.json` to your cloud config. It is opt-in because agent requests then pass through Flarepunk in memory (`apps/cloud/src/relay.ts`).
+- **Set the production secrets**: `PROVISIONER_SEAL_KEY`, plus `OAUTH_PUBLIC_CLIENT_ID` if you override the var, and the feedback mailbox bindings.
+
+What Flarepunk's own front door has today: the production public client live with the `app.flarepunk.com` redirect and the dev client private; `prod-2026-12` the only trusted release key, with its private half in the CI secret and the operator's offline backup; `v0.1.0` published to the `flarepunk-releases` R2 bucket behind `releases.flarepunk.com`; the cloud Worker on `app.flarepunk.com/cloud/*`, `app.flarepunk.com/provision/*` and the `mcp.flarepunk.com` relay custom domain, bound to the `flarepunk-operator` D1 database; and `PROVISIONER_SEAL_KEY` set with the old user-data secrets deleted.

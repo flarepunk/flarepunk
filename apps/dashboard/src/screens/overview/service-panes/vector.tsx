@@ -7,10 +7,10 @@ const CHART_SKELETON = [42, 38, 33, 28, 26, 24, 27, 34, 46, 58, 68, 72, 78, 74, 
 const PERCENTILES: Percentile[] = ["p50", "p75", "p95"];
 const METRICS: Record<string, string> = { cosine: "Cosine", euclidean: "Euclidean", "dot-product": "Dot product" };
 
-export function VectorPane({ resource, cloudOrigin, preview, productionTarget }: ServicePaneProps) {
+export function VectorPane({ resource, preview, productionTarget }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
   const [health, setHealth] = useState<VectorHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const hasHealth = useRef(false);
@@ -19,11 +19,11 @@ export function VectorPane({ resource, cloudOrigin, preview, productionTarget }:
   useEffect(() => {
     setHealth(null);
     setNotice("");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -31,7 +31,7 @@ export function VectorPane({ resource, cloudOrigin, preview, productionTarget }:
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectVectorHealth(cloudOrigin, resourceId, controller.signal)
+    void connectVectorHealth(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -48,7 +48,7 @@ export function VectorPane({ resource, cloudOrigin, preview, productionTarget }:
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
 

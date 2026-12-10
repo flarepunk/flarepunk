@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type QueueProducer = { name: string; type: "worker" | "r2_bucket" };
 export type QueueConsumerType = "worker" | "http_pull";
@@ -27,35 +27,26 @@ export type QueueHealth = {
   billableToday: number | null;
 };
 
-function post<T>(cloudOrigin: string, body: Record<string, unknown>): Promise<T> {
-  return cloudPost<T>(cloudOrigin, "/cloud/v1/connect/services/queue", body);
+function post<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>("/connect/services/queue", body, signal);
 }
 
-export async function connectQueueHealth(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<QueueHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/queue`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as QueueHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectQueueHealth(id: string, signal?: AbortSignal): Promise<QueueHealth> {
+  return post<QueueHealth>({ action: "health", id }, signal);
 }
 
-export function connectQueuePause(cloudOrigin: string, id: string, paused: boolean): Promise<{ paused: boolean }> {
-  return post<{ paused: boolean }>(cloudOrigin, { action: "pause", id, paused });
+export function connectQueuePause(id: string, paused: boolean): Promise<{ paused: boolean }> {
+  return post<{ paused: boolean }>({ action: "pause", id, paused });
 }
 
-export function connectQueueRetention(cloudOrigin: string, id: string, seconds: number): Promise<{ seconds: number }> {
-  return post<{ seconds: number }>(cloudOrigin, { action: "retention", id, seconds });
+export function connectQueueRetention(id: string, seconds: number): Promise<{ seconds: number }> {
+  return post<{ seconds: number }>({ action: "retention", id, seconds });
 }
 
-export function connectQueueDelay(cloudOrigin: string, id: string, seconds: number): Promise<{ seconds: number }> {
-  return post<{ seconds: number }>(cloudOrigin, { action: "delay", id, seconds });
+export function connectQueueDelay(id: string, seconds: number): Promise<{ seconds: number }> {
+  return post<{ seconds: number }>({ action: "delay", id, seconds });
 }
 
-export function connectQueuePurge(cloudOrigin: string, id: string): Promise<{ ok: boolean }> {
-  return post<{ ok: boolean }>(cloudOrigin, { action: "purge", id });
+export function connectQueuePurge(id: string): Promise<{ ok: boolean }> {
+  return post<{ ok: boolean }>({ action: "purge", id });
 }

@@ -15,14 +15,14 @@ import { Panel, Skeleton } from "./overview/parts.tsx";
 import { ErrorText } from "./page.tsx";
 import { recordLabel, useRecordCrumb } from "../shell/crumb.tsx";
 
-export function Database({ cloudOrigin, service, slug }: { cloudOrigin: string; service?: "d1" | "kv" | "vectorize"; slug?: string }) {
-  if (service === "kv" && slug) return <KvSheet key={slug} cloudOrigin={cloudOrigin} slug={slug} />;
-  if (service === "vectorize" && slug) return <VectorSheet key={slug} cloudOrigin={cloudOrigin} slug={slug} />;
-  if (slug) return <DatabaseDetail key={slug} cloudOrigin={cloudOrigin} slug={slug} />;
-  return <DatabaseList cloudOrigin={cloudOrigin} />;
+export function Database({ service, slug }: { service?: "d1" | "kv" | "vectorize"; slug?: string }) {
+  if (service === "kv" && slug) return <KvSheet key={slug} slug={slug} />;
+  if (service === "vectorize" && slug) return <VectorSheet key={slug} slug={slug} />;
+  if (slug) return <DatabaseDetail key={slug} slug={slug} />;
+  return <DatabaseList />;
 }
 
-function DatabaseDetail({ cloudOrigin, slug }: { cloudOrigin: string; slug: string }) {
+function DatabaseDetail({ slug }: { slug: string }) {
   const [query, setQuery] = useState<DatabaseQuery>({ page: 1, pageSize: 50 });
   const [view, setView] = useState<DatabaseGrid | null>(null);
   const [error, setError] = useState("");
@@ -31,11 +31,10 @@ function DatabaseDetail({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
   const signature = JSON.stringify(query);
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     let cancelled = false;
     setError("");
     setLoading(true);
-    void connectDatabaseView(cloudOrigin, slug, JSON.parse(signature) as DatabaseQuery)
+    void connectDatabaseView(slug, JSON.parse(signature) as DatabaseQuery)
       .then((result) => {
         if (!cancelled) setView(result);
       })
@@ -48,7 +47,7 @@ function DatabaseDetail({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, slug, signature, refresh]);
+  }, [slug, signature, refresh]);
 
   const table = view?.table ?? query.table ?? null;
   useRecordCrumb(recordLabel(view?.database.name || slug, "D1 SQL"));
@@ -56,7 +55,7 @@ function DatabaseDetail({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
   async function commit(updates: DatabaseUpdate[]) {
     try {
       if (!table) throw new Error("Choose a table first.");
-      await connectDatabaseUpdate(cloudOrigin, slug, { table, updates });
+      await connectDatabaseUpdate(slug, { table, updates });
       setView((current) => patchRows(current, updates));
       setRefresh((current) => current + 1);
     } catch (error) {
@@ -68,7 +67,7 @@ function DatabaseDetail({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
   async function remove(rowids: number[]) {
     try {
       if (!table) throw new Error("Choose a table first.");
-      await connectDatabaseUpdate(cloudOrigin, slug, { table, deletes: rowids });
+      await connectDatabaseUpdate(slug, { table, deletes: rowids });
       const page = query.page ?? 1;
       const remaining = (view?.rows ?? []).filter((row) => !rowids.includes(row.rowid));
       setView((current) => current ? { ...current, rows: current.rows.filter((row) => !rowids.includes(row.rowid)), total: Math.max(0, current.total - rowids.length) } : current);
@@ -128,7 +127,7 @@ const services: { id: DataService; label: string; noun: string; empty: string; c
   { id: "vectorize", label: "Vectorize", noun: "indexes", empty: "No Vectorize indexes on the connected Workers.", command: "npx wrangler vectorize list" },
 ];
 
-function DatabaseList({ cloudOrigin }: { cloudOrigin: string }) {
+function DatabaseList() {
   const [catalog, setCatalog] = useState<Record<DataService, DatabaseCatalogRow[]> | null>(null);
   const [service, setService] = useState<DataService>("d1");
   const [listError, setListError] = useState("");
@@ -144,11 +143,10 @@ function DatabaseList({ cloudOrigin }: { cloudOrigin: string }) {
   const colSpan = loadingList || service === "d1" ? 7 : service === "hyperdrive" ? 2 : 3;
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     let cancelled = false;
     setListError("");
     setLoadingList(true);
-    void connectDataCatalog(cloudOrigin)
+    void connectDataCatalog()
       .then((next) => {
         if (!cancelled) setCatalog(next);
       })
@@ -161,10 +159,10 @@ function DatabaseList({ cloudOrigin }: { cloudOrigin: string }) {
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin]);
+  }, []);
 
   useEffect(() => {
-    if (!cloudOrigin || !listedIds) {
+    if (!listedIds) {
       setActivity(null);
       setActivityState("idle");
       return;
@@ -172,7 +170,7 @@ function DatabaseList({ cloudOrigin }: { cloudOrigin: string }) {
     let cancelled = false;
     const controller = new AbortController();
     setActivityState("loading");
-    void connectDatabaseActivity(cloudOrigin, controller.signal)
+    void connectDatabaseActivity(controller.signal)
       .then((rows) => {
         if (cancelled) return;
         setActivity(new Map(rows.map((row) => [row.id, row])));
@@ -186,7 +184,7 @@ function DatabaseList({ cloudOrigin }: { cloudOrigin: string }) {
       cancelled = true;
       controller.abort();
     };
-  }, [cloudOrigin, listedIds]);
+  }, [listedIds]);
 
   const workers = useMemo(() => {
     const names = new Set<string>();

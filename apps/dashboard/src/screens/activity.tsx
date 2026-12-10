@@ -8,7 +8,7 @@ import { Text } from "@cloudflare/kumo/components/text";
 import { Tooltip } from "@cloudflare/kumo/components/tooltip";
 import { PulseIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { connectLogin } from "../connect-api.ts";
+import { reconnectCloudflare } from "../connect-api.ts";
 import { useLive } from "../live/live-context.tsx";
 import { AgentReconnectBanner } from "../live/agent-reconnect-banner.tsx";
 import { PresenceChip } from "../live/presence-chip.tsx";
@@ -36,13 +36,10 @@ function isRead(event: ActivityEvent): boolean {
   return event.event === "tool.end" && event.changes.length === 0;
 }
 
-const POPUP_BLOCKED = "The Cloudflare tab was blocked. Reopen it to approve access.";
 const UNLINKED = "This session isn't linked for agent activity. Reconnect Cloudflare.";
-const DEV_HINT = "Local dev: set TOKEN_ENCRYPTION_KEY and MCP_OAUTH_* in the cloud env.";
 
-export function Activity({ cloudOrigin }: { cloudOrigin: string }) {
+export function Activity() {
   const { events, unauthorized, loaded, projects, selectedScript, linked } = useLive();
-  const [blocked, setBlocked] = useState(false);
   const [project, setProject] = useState(ALL);
   const [showReads, setShowReads] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -71,19 +68,11 @@ export function Activity({ cloudOrigin }: { cloudOrigin: string }) {
       {unauthorized ? (
         <Empty
           title="Reconnect Cloudflare to see agent activity"
-          description={[
-            linked === false ? UNLINKED : "Your Cloudflare session ended, so the activity feed stopped.",
-            linked === false && import.meta.env.DEV ? DEV_HINT : "",
-            blocked ? POPUP_BLOCKED : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          description={linked === false ? UNLINKED : "Your Cloudflare session ended, so the activity feed stopped."}
           contents={
             <Button
               variant="primary"
-              onClick={() => {
-                setBlocked(!window.open(connectLogin(cloudOrigin), "flarepunk-cloudflare"));
-              }}
+              onClick={() => reconnectCloudflare()}
             >
               Reconnect
             </Button>

@@ -1,6 +1,8 @@
 import type { OperationName, OutputOf } from "@flarepunk/core";
 import type { Identity } from "./auth.ts";
 import { getD1TableColumns, listD1Tables, listWorkerIds, queryD1Rows } from "./cloudflare.ts";
+import { F, openField } from "./connect/fields.ts";
+import { writeActivity } from "./connect/projects.ts";
 import type { Env } from "./env.ts";
 
 type Ctx = { env: Env; identity: Identity };
@@ -93,7 +95,9 @@ async function updateProject(ctx: Ctx, id: string, name: string): Promise<Output
 
 async function deleteProject(ctx: Ctx, id: string): Promise<OutputOf<"projects.delete">> {
   if (!(await projectRow(ctx, id))) throw new Error("not_found");
-  await ctx.env.DB.prepare("DELETE FROM feed_events WHERE project_id = ?").bind(id).run();
+  // The Project's activity rows stay as history with their project id cleared, the same way `/connect/projects/delete`
+  // leaves them: `activity` is the installation's audit trail, not a per-Project cache.
+  await ctx.env.DB.prepare("UPDATE activity SET project_id = NULL WHERE project_id = ?").bind(id).run();
   await ctx.env.DB.prepare("DELETE FROM project_resources WHERE project_id = ?").bind(id).run();
   await ctx.env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(id).run();
   return { ok: true };
@@ -149,19 +153,23 @@ async function importWorkers(ctx: Ctx, projectId: string): Promise<OutputOf<"res
 
 async function listFeed(ctx: Ctx, projectId: string): Promise<OutputOf<"feed.list">> {
   if (!(await projectRow(ctx, projectId))) throw new Error("not_found");
+  // `feed.list` is a view of the Project's rows in the installation's activity feed; the summary is sealed at rest.
+  // `seq` breaks ties between rows written in the same millisecond, so the order is stable.
   const rows = await ctx.env.DB.prepare(
-    "SELECT id, project_id, kind, summary, created_at FROM feed_events WHERE project_id = ? ORDER BY created_at DESC LIMIT 100",
+    "SELECT id, project_id, event AS kind, summary, created_at FROM activity WHERE project_id = ? ORDER BY created_at DESC, seq DESC LIMIT 100",
   )
     .bind(projectId)
     .all<FeedRow>();
   return {
-    events: (rows.results ?? []).map((row) => ({
-      id: row.id,
-      projectId: row.project_id,
-      kind: row.kind,
-      summary: row.summary,
-      createdAt: row.created_at,
-    })),
+    events: await Promise.all(
+      (rows.results ?? []).map(async (row) => ({
+        id: row.id,
+        projectId: row.project_id,
+        kind: row.kind,
+        summary: (await openField(ctx.env.FIELD_KEY, F.activitySummary, row.summary)) ?? "(unavailable)",
+        createdAt: row.created_at,
+      })),
+    ),
   };
 }
 
@@ -298,10 +306,15 @@ async function projectRow(ctx: Ctx, id: string): Promise<ProjectRow | null> {
   return ctx.env.DB.prepare("SELECT id, name, created_at, updated_at FROM projects WHERE id = ?").bind(id).first<ProjectRow>();
 }
 
+/** One activity row per `/v1` change, with a sealed summary: the same feed the dashboard and the MCP tools write to. */
 async function feed(ctx: Ctx, projectId: string, kind: string, summary: string): Promise<void> {
-  await ctx.env.DB.prepare("INSERT INTO feed_events (id, project_id, kind, summary, created_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(crypto.randomUUID(), projectId, kind, summary, new Date().toISOString())
-    .run();
+  await writeActivity(
+    ctx.env.DB,
+    ctx.env.FIELD_KEY,
+    { kind: "user", accountId: null, clientId: null },
+    { projectId, event: kind, tool: null, summary, payload: {}, actorLabel: null },
+    () => [],
+  );
 }
 
 function project(row: ProjectRow, workers: string[]) {

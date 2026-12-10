@@ -1,0 +1,95 @@
+name: Release
+
+# Tagging a commit vX.Y.Z builds both Workers, signs the manifest, keeps the result as a workflow artifact and publishes
+# it to releases.flarepunk.com. Publishing is bundles first and manifest.json last, so no client ever sees a manifest
+# naming a bundle that is not there yet (docs/releases.md).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the manifest's publishedAt is the tagged commit's date.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # A tag never ships code that the normal gate would reject.
+      - run: pnpm check
+      - run: pnpm test
+      # Bundles both Workers with `wrangler deploy --dry-run` (no account, no network) and writes the unsigned manifest.
+      - name: Build the bundles and the unsigned manifest
+        run: node scripts/release/build.mjs --version "${GITHUB_REF_NAME#v}" --out dist/release --published-at "$(git log -1 --format=%cI)"
+      # The private key exists only in this secret. sign.mjs never writes it out, and it refuses to finish if the key
+      # does not match the public key that RELEASE_PUBLIC_KEYS trusts under this keyId.
+      - name: Sign the manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: node scripts/release/sign.mjs --key-id "${{ vars.RELEASE_KEY_ID }}" --in dist/release/manifest.unsigned.json --out dist/release/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.ref_name }}
+          path: dist/release
+          if-no-files-found: error
+          retention-days: 90
+
+  # Uploads the artifact unchanged: manifest.json and the v<version>/ directories keep their relative paths, because
+  # bundle urls in the manifest are relative to RELEASES_ORIGIN. Runs in the `release` environment so the R2 token is
+  # only reachable from a tagged build.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    # Artifact download reads this run's artifacts through the API, which the workflow-level `contents: read` alone does
+    # not grant.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      # Checkout plus install is what makes `npx wrangler` the version pinned by pnpm-lock.yaml, not whatever npm serves
+      # that day. Nothing here needs the full history.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ github.ref_name }}
+          path: dist/release
+      - name: Publish to releases.flarepunk.com
+        # wrangler resolves from apps/cloud/node_modules/.bin; the release tree is addressed absolutely below.
+        working-directory: apps/cloud
+        env:
+          # The token can write this bucket and nothing else. It is never echoed, and wrangler reads it from here.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.RELEASES_R2_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          RELEASES_BUCKET: ${{ vars.RELEASES_BUCKET }}
+        run: |
+          set -euo pipefail
+          root="${GITHUB_WORKSPACE}/dist/release"
+          bucket="${RELEASES_BUCKET}"
+          # Bundles first, cached for a year: a bundle url names its version, so its bytes never change.
+          find "$root" -type f ! -name manifest.json | sort | while IFS= read -r file; do
+            key="${file#"$root"/}"
+            case "$key" in
+              *.js) content_type="application/javascript; charset=utf-8" ;;
+              *.json|*.map) content_type="application/json; charset=utf-8" ;;
+              *) content_type="application/octet-stream" ;;
+            esac
+            npx --no-install wrangler r2 object put "${bucket}/${key}" --file "$file" --content-type "$content_type" --cache-control "public, max-age=31536000, immutable" --remote
+          done
+          # The manifest last, and cached briefly, so a runtime sees a new release within a minute of it being complete.
+          npx --no-install wrangler r2 object put "${bucket}/manifest.json" --file "$root/manifest.json" --content-type "application/json; charset=utf-8" --cache-control "public, max-age=60" --remote

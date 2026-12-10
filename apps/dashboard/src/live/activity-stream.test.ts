@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ActivityStream, type StreamBatch } from "./activity-stream.ts";
+import { ActivityStream, shouldKick, type StreamBatch } from "./activity-stream.ts";
 import { makeEvent } from "./test-helpers.ts";
 import type { ActivityPage } from "./types.ts";
 
-function harness(options: { random?: () => number } = {}) {
+function harness(options: { random?: () => number; visibleMs?: number } = {}) {
   let time = 1_000_000;
   let nextHandle = 1;
   const timers = new Map<number, { at: number; cb: () => void }>();
@@ -37,6 +37,7 @@ function harness(options: { random?: () => number } = {}) {
     clearTimeout: (handle) => {
       timers.delete(handle as number);
     },
+    visibleMs: options.visibleMs,
     now: () => time,
     random: options.random ?? (() => 0.5),
     document: doc,
@@ -121,6 +122,23 @@ test("after 5 minutes without events the cadence slows to 30 s, and any event re
   h.setRespond(async () => page([makeEvent({ seq: 1 })], 1, 1));
   await h.advance(30_000);
   assert.deepEqual(h.pending(), [10_000]);
+});
+
+test("a fixed visible cadence polls every 5 s and never slows down (runtime mode)", async () => {
+  const h = harness({ visibleMs: 5_000 });
+  h.setRespond(async (since) => page([makeEvent({ seq: since + 1 })], since + 1, since + 1));
+  h.stream.start();
+  await h.flush();
+  assert.deepEqual(h.pending(), [5_000]);
+  await h.advance(5_000);
+  assert.equal(h.batches[1]!.kind, "live");
+  assert.deepEqual(h.pending(), [5_000]);
+  // Well past the 5 minute idle mark the cadence stays at 5 s.
+  await h.advance(600_000);
+  assert.deepEqual(h.pending(), [5_000]);
+  // Hidden still backs off; the fixed cadence is for a visible tab only.
+  await h.setVisibility("hidden");
+  assert.deepEqual(h.pending(), [60_000]);
 });
 
 test("hidden cadence is 60 s and the batch is flagged hidden", async () => {
@@ -339,4 +357,12 @@ test("start(since) resumes from the given cursor instead of resetting", async ()
   assert.deepEqual(h.calls.map((call) => call.since), [7]);
   assert.equal(h.stream.since, 8);
   assert.equal(h.batches[0]!.kind, "live");
+});
+
+test("a feed that a 401 stopped is only kicked when the connection becomes linked", () => {
+  assert.equal(shouldKick(undefined, true), true, "the first linked status kicks a feed stopped by a 401");
+  assert.equal(shouldKick(false, true), true, "linking after an unlinked session kicks it");
+  assert.equal(shouldKick(true, true), false, "an already linked session has nothing to retry");
+  assert.equal(shouldKick(undefined, false), false);
+  assert.equal(shouldKick(undefined, undefined), false);
 });

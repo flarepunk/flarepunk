@@ -3,19 +3,17 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Text } from "@cloudflare/kumo/components/text";
 import { GithubLogoIcon } from "@phosphor-icons/react";
 import { useState } from "react";
-import { connectLogin, connectRepoImport, connectRepoLink } from "../../connect-api.ts";
+import { connectRepoImport, connectRepoLink, reconnectCloudflare } from "../../connect-api.ts";
 import { GITHUB_STEP_TEXT, importFromGithub, knownGithubRepos, pickKnownRepo, type StepOutcome } from "./github-step.ts";
 import type { RepoCandidate, RepoLink } from "./model.ts";
 
 /** Second step of "Link GitHub" when Cloudflare has no matching repository. Never saves a placeholder. */
 export function GithubStep({
-  cloudOrigin,
   candidates,
   linked,
   onLinked,
   onCancel,
 }: {
-  cloudOrigin: string;
   candidates: RepoCandidate[];
   linked?: string | null;
   onLinked: (repo: RepoLink) => void;
@@ -26,8 +24,8 @@ export function GithubStep({
   const [message, setMessage] = useState("");
   const known = knownGithubRepos(candidates, linked);
   const api = {
-    link: (repo: RepoCandidate) => connectRepoLink(cloudOrigin, repo),
-    importRepo: (repoFullName: string) => connectRepoImport(cloudOrigin, { source: "github", repoFullName }),
+    link: (repo: RepoCandidate) => connectRepoLink(repo),
+    importRepo: (repoFullName: string) => connectRepoImport({ source: "github", repoFullName }),
   };
 
   async function settle(label: string, action: () => Promise<StepOutcome>) {
@@ -78,7 +76,7 @@ export function GithubStep({
       </form>
       {message ? <Text variant="error">{message}</Text> : null}
       {message.startsWith("Reconnect") ? (
-        <Button variant="secondary" onClick={() => window.location.assign(connectLogin(cloudOrigin))}>
+        <Button variant="secondary" onClick={() => reconnectCloudflare()}>
           Reconnect Cloudflare
         </Button>
       ) : null}

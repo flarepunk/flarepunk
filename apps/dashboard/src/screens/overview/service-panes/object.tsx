@@ -20,13 +20,13 @@ const CHART_SKELETON = [42, 38, 33, 28, 26, 24, 27, 34, 46, 58, 68, 72, 78, 74, 
 
 // "objects" is a header tab for this kind (see ResourceHeader in inspector.tsx).
 export function ObjectPane(props: ServicePaneProps) {
-  const { resource, workers, cloudOrigin, preview, productionTarget, onHeader } = props;
+  const { resource, workers, preview, productionTarget, onHeader } = props;
   const tab = props.tab;
   const objectsTab = tab === "objects";
   const resourceId = resource.resourceId ?? "";
   const scriptHint = owningScript(workers, resourceId);
   const [health, setHealth] = useState<ObjectHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [objectsVisited, setObjectsVisited] = useState(objectsTab);
@@ -40,11 +40,11 @@ export function ObjectPane(props: ServicePaneProps) {
   useEffect(() => {
     setHealth(null);
     setNotice("");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -52,7 +52,7 @@ export function ObjectPane(props: ServicePaneProps) {
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectObjectHealth(cloudOrigin, resourceId, scriptHint, controller.signal)
+    void connectObjectHealth(resourceId, scriptHint, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -69,7 +69,7 @@ export function ObjectPane(props: ServicePaneProps) {
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, scriptHint, tick]);
+  }, [resourceId, scriptHint, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;
@@ -115,7 +115,7 @@ export function ObjectPane(props: ServicePaneProps) {
       </div>
       {objectsVisited ? (
         <div className={objectsTab ? "h-full" : "hidden"}>
-          <ObjectsTab key={resourceId} cloudOrigin={cloudOrigin} resourceId={resourceId} scriptHint={scriptHint} />
+          <ObjectsTab key={resourceId} resourceId={resourceId} scriptHint={scriptHint} />
         </div>
       ) : null}
     </div>
@@ -388,18 +388,16 @@ function ConnectionsCard({ health, loading }: { health: ObjectHealth | null; loa
 }
 
 function ObjectsTab({
-  cloudOrigin,
   resourceId,
   scriptHint,
 }: {
-  cloudOrigin: string;
   resourceId: string;
   scriptHint: string | null;
 }) {
   const [page, setPage] = useState<ObjectPage | null>(null);
   const [rows, setRows] = useState<ObjectRow[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [more, setMore] = useState(false);
@@ -411,15 +409,15 @@ function ObjectsTab({
     setRows([]);
     setCursor(null);
     setNotice("");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) return;
+    if (!resourceId) return;
     const controller = new AbortController();
     if (!hasPage.current) setStatus("loading");
     setNotice("");
-    void connectObjectObjects(cloudOrigin, resourceId, { script: scriptHint, limit: OBJECTS_PAGE }, controller.signal)
+    void connectObjectObjects(resourceId, { script: scriptHint, limit: OBJECTS_PAGE }, controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         setPage(next);
@@ -437,14 +435,14 @@ function ObjectsTab({
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, scriptHint, tick]);
+  }, [resourceId, scriptHint, tick]);
 
   async function loadMore() {
-    if (!cursor || more || !cloudOrigin) return;
+    if (!cursor || more) return;
     setMore(true);
     setNotice("");
     try {
-      const next = await connectObjectObjects(cloudOrigin, resourceId, { script: scriptHint, cursor, limit: OBJECTS_PAGE });
+      const next = await connectObjectObjects(resourceId, { script: scriptHint, cursor, limit: OBJECTS_PAGE });
       setRows((current) => [...current, ...next.objects]);
       setCursor(next.cursor);
     } catch (reason: unknown) {

@@ -16,7 +16,9 @@ try {
   else if (command === "export") await runExport(flags(rest));
   else if (command === "disconnect") await disconnect();
   else {
-    process.stderr.write("usage: flarepunk init | call <operation> [json] | mcp | connect [status] | disconnect | export --project <id|name> [--out <file>]\n");
+    process.stderr.write(
+      "usage: flarepunk init | call <operation> [json] | mcp | connect [status] | export --project <id|name> [--out <file>]\n",
+    );
     process.exit(1);
   }
 } catch (error) {

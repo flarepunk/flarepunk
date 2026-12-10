@@ -10,7 +10,6 @@ import { ReadmeCard } from "./readme.tsx";
 import { Fact, Panel, StatusDot } from "../overview/parts.tsx";
 
 export function ConnectedRepo({
-  cloudOrigin,
   repo,
   branches,
   latestCommit,
@@ -19,7 +18,6 @@ export function ConnectedRepo({
   readme,
   onBranches,
 }: {
-  cloudOrigin: string;
   repo: RepoLink;
   branches: Branch[];
   latestCommit: RepoLatestCommit | null;
@@ -40,7 +38,7 @@ export function ConnectedRepo({
     setPreviewing(name);
     setNotice("");
     try {
-      const result = await connectRepoPreview(cloudOrigin, name);
+      const result = await connectRepoPreview(name);
       onBranches(
         branches.map((row) =>
           row.name === name ? { ...row, connected: true, url: result.url ?? row.url, worker: row.worker || repo.scriptName } : row,

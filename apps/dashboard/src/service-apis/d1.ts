@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type D1Replication = "auto" | "disabled";
 
@@ -30,31 +30,22 @@ export type D1RestoreResult = {
   message: string | null;
 };
 
-function post<T>(cloudOrigin: string, body: Record<string, unknown>): Promise<T> {
-  return cloudPost<T>(cloudOrigin, "/cloud/v1/connect/services/d1", body);
+function post<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>("/connect/services/d1", body, signal);
 }
 
-export async function connectD1Health(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<D1Health> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/d1`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as D1Health & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectD1Health(id: string, signal?: AbortSignal): Promise<D1Health> {
+  return post<D1Health>({ action: "health", id }, signal);
 }
 
-export function connectD1Replication(cloudOrigin: string, id: string, mode: D1Replication): Promise<{ mode: D1Replication }> {
-  return post<{ mode: D1Replication }>(cloudOrigin, { action: "replication", id, mode });
+export function connectD1Replication(id: string, mode: D1Replication): Promise<{ mode: D1Replication }> {
+  return post<{ mode: D1Replication }>({ action: "replication", id, mode });
 }
 
-export function connectD1Bookmark(cloudOrigin: string, id: string, timestamp?: string): Promise<{ bookmark: string | null; timestamp: string | null }> {
-  return post(cloudOrigin, { action: "bookmark", id, timestamp: timestamp || undefined });
+export function connectD1Bookmark(id: string, timestamp?: string): Promise<{ bookmark: string | null; timestamp: string | null }> {
+  return post({ action: "bookmark", id, timestamp: timestamp || undefined });
 }
 
-export function connectD1Restore(cloudOrigin: string, id: string, next: { timestamp?: string; bookmark?: string }): Promise<D1RestoreResult> {
-  return post<D1RestoreResult>(cloudOrigin, { action: "restore", id, ...next });
+export function connectD1Restore(id: string, next: { timestamp?: string; bookmark?: string }): Promise<D1RestoreResult> {
+  return post<D1RestoreResult>({ action: "restore", id, ...next });
 }

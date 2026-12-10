@@ -46,13 +46,11 @@ const TTL_OPTIONS = [
 export function EdgeSecuritySection({
   routes,
   view,
-  cloudOrigin,
   preview,
   onRefresh,
 }: {
   routes: Route[];
   view: "production" | "preview";
-  cloudOrigin: string;
   preview: boolean;
   onRefresh?: () => void;
 }) {
@@ -73,7 +71,7 @@ export function EdgeSecuritySection({
         </Panel>
       ) : (
         cards.map((card) => (
-          <ZoneCard key={card.key} card={card} cloudOrigin={cloudOrigin} preview={preview} onRefresh={onRefresh} />
+          <ZoneCard key={card.key} card={card} preview={preview} onRefresh={onRefresh} />
         ))
       )}
     </section>
@@ -106,12 +104,10 @@ export function EdgeSecuritySkeleton({ preview }: { preview: boolean }) {
 
 function ZoneCard({
   card,
-  cloudOrigin,
   preview,
   onRefresh,
 }: {
   card: ZoneCardModel;
-  cloudOrigin: string;
   preview: boolean;
   onRefresh?: () => void;
 }) {
@@ -128,12 +124,12 @@ function ZoneCard({
   const [busy, setBusy] = useState(false);
   const [modalNotice, setModalNotice] = useState("");
   const [toggleBusy, setToggleBusy] = useState("");
-  const writesAllowed = preview === false && cloudOrigin !== "" && card.zoneId !== "";
+  const writesAllowed = preview === false && card.zoneId !== "";
   const zoneHost = card.zoneName || card.hosts[0]?.address || card.extras[0]?.address || "";
   const open = inspectorRoute(card);
 
   useEffect(() => {
-    if (!cloudOrigin || !card.zoneId || !zoneHost) {
+    if (!card.zoneId || !zoneHost) {
       setRecords(null);
       setDnsStatus("idle");
       return;
@@ -141,7 +137,7 @@ function ZoneCard({
     const controller = new AbortController();
     setDnsStatus((current) => (current === "ready" ? "ready" : "loading"));
     setNotice("");
-    void connectHostDnsList(cloudOrigin, hostOf(zoneHost), card.zoneId, controller.signal)
+    void connectHostDnsList(hostOf(zoneHost), card.zoneId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setRecords(row.records);
@@ -153,16 +149,16 @@ function ZoneCard({
         setDnsStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, card.zoneId, zoneHost, tick]);
+  }, [card.zoneId, zoneHost, tick]);
 
   async function saveSubdomain(route: Route, next: boolean) {
     const script = route.target.trim();
-    if (preview || !cloudOrigin || !script || toggleBusy) return;
+    if (preview || !script || toggleBusy) return;
     const action = subdomainAction(route);
     setToggleBusy(`${action}:${route.address}`);
     setNotice("");
     try {
-      await connectHostSubdomain(cloudOrigin, hostOf(route.address), script, action, next);
+      await connectHostSubdomain(hostOf(route.address), script, action, next);
       onRefresh?.();
     } catch (reason: unknown) {
       setNotice(errorCopy(reason instanceof Error ? reason.message : "request_failed"));
@@ -177,10 +173,10 @@ function ZoneCard({
     setModalNotice("");
     try {
       if (dialog?.mode === "edit" && dialog.record.id) {
-        const result = await connectHostDnsUpdate(cloudOrigin, hostOf(zoneHost), card.zoneId, dialog.record.id, draft);
+        const result = await connectHostDnsUpdate(hostOf(zoneHost), card.zoneId, dialog.record.id, draft);
         setRecords((current) => upsertRecord(current, result.record));
       } else {
-        const result = await connectHostDnsCreate(cloudOrigin, hostOf(zoneHost), card.zoneId, draft);
+        const result = await connectHostDnsCreate(hostOf(zoneHost), card.zoneId, draft);
         setRecords((current) => upsertRecord(current, result.record));
       }
       setDialog(null);
@@ -197,7 +193,7 @@ function ZoneCard({
     setModalNotice("");
     try {
       const id = dialog.record.id;
-      await connectHostDnsDelete(cloudOrigin, hostOf(zoneHost), card.zoneId, id);
+      await connectHostDnsDelete(hostOf(zoneHost), card.zoneId, id);
       setRecords((current) => (current ?? []).filter((row) => row.id !== id));
       setDialog(null);
     } catch (reason: unknown) {
@@ -216,7 +212,7 @@ function ZoneCard({
     setToggleBusy(record.id);
     setNotice("");
     try {
-      const result = await connectHostDnsUpdate(cloudOrigin, hostOf(zoneHost), card.zoneId, record.id, {
+      const result = await connectHostDnsUpdate(hostOf(zoneHost), card.zoneId, record.id, {
         type,
         name: record.name,
         content: record.content ?? "",

@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type R2Health = {
   name: string;
@@ -16,27 +16,17 @@ export type R2Health = {
   publicDev: { enabled: boolean; domain: string | null } | null;
 };
 
-function post<T>(cloudOrigin: string, body: Record<string, unknown>): Promise<T> {
-  return cloudPost<T>(cloudOrigin, "/cloud/v1/connect/services/r2", body);
+function post<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>("/connect/services/r2", body, signal);
 }
 
-export async function connectR2Health(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<R2Health> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/r2`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as R2Health & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectR2Health(id: string, signal?: AbortSignal): Promise<R2Health> {
+  return post<R2Health>({ action: "health", id }, signal);
 }
 
 export function connectR2Managed(
-  cloudOrigin: string,
   id: string,
   enabled: boolean,
 ): Promise<{ enabled: boolean; domain: string | null }> {
-  return post(cloudOrigin, { action: "managed", id, enabled });
+  return post({ action: "managed", id, enabled });
 }

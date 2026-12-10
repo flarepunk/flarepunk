@@ -18,11 +18,11 @@ const SCHEMES: Record<string, string> = { postgres: "PostgreSQL", postgresql: "P
 
 type Modal = { kind: "origin" } | { kind: "cache" } | { kind: "limit" } | { kind: "rename" };
 
-export function HyperdrivePane({ resource, cloudOrigin, preview, productionTarget, onRefresh }: ServicePaneProps) {
+export function HyperdrivePane({ resource, preview, productionTarget, onRefresh }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
   const [health, setHealth] = useState<HyperdriveHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [modal, setModal] = useState<Modal | null>(null);
@@ -36,11 +36,11 @@ export function HyperdrivePane({ resource, cloudOrigin, preview, productionTarge
     setHealth(null);
     setNotice("");
     setModal(null);
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -48,7 +48,7 @@ export function HyperdrivePane({ resource, cloudOrigin, preview, productionTarge
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectHyperdriveHealth(cloudOrigin, resourceId, controller.signal)
+    void connectHyperdriveHealth(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -65,7 +65,7 @@ export function HyperdrivePane({ resource, cloudOrigin, preview, productionTarge
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
 
@@ -78,7 +78,7 @@ export function HyperdrivePane({ resource, cloudOrigin, preview, productionTarge
     setBusy(true);
     setModalNotice("");
     try {
-      applyConfig(await connectHyperdriveUpdate(cloudOrigin, resourceId, patch));
+      applyConfig(await connectHyperdriveUpdate(resourceId, patch));
       setModal(null);
       if (refreshName) onRefresh?.();
     } catch (reason: unknown) {
@@ -98,7 +98,7 @@ export function HyperdrivePane({ resource, cloudOrigin, preview, productionTarge
     setHealth({ ...health, caching: enable ? { disabled: false, maxAge, staleWhileRevalidate: swr } : { ...previous, disabled: true } });
     try {
       applyConfig(
-        await connectHyperdriveUpdate(cloudOrigin, resourceId, {
+        await connectHyperdriveUpdate(resourceId, {
           caching: enable ? { disabled: false, maxAge, staleWhileRevalidate: swr } : { disabled: true },
         }),
       );

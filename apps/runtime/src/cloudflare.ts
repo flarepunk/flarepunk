@@ -8,6 +8,11 @@ type Account = { id: string; name: string };
 type Zone = { id: string; name: string };
 type TokenVerifyResult = { id: string; status: string };
 
+export async function cloudflareUserId(token: string): Promise<string | null> {
+  const body = await cloudflareWithToken<{ result?: { id?: string } }>(token, "/user", { method: "GET" });
+  return body.result?.id ?? null;
+}
+
 export async function verifyCloudflareToken(token: string): Promise<boolean> {
   const body = await cloudflareWithToken<{ result?: TokenVerifyResult }>(token, "/user/tokens/verify", {
     method: "GET",

@@ -19,3 +19,8 @@ dist
 
 # Production Wrangler configs (account-specific ids, domains and addresses). Copy from wrangler.production.example.json.
 apps/*/wrangler.production.json
+scripts/.oauth-public-client-test.json
+
+# Local release signing key (scripts/release/keygen.mjs). The production key exists only in the CI secret
+# RELEASE_SIGNING_KEY; see docs/releases.md.
+scripts/.release-signing-key

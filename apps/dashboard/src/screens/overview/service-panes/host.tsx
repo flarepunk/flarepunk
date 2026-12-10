@@ -43,7 +43,6 @@ export type HostPaneContext = {
   routes: Route[];
   rules?: ZoneRules | null;
   zeroTrust?: ZeroTrust | null;
-  cloudOrigin: string;
   preview: boolean;
   onRefresh?: () => void;
 };
@@ -231,12 +230,12 @@ export function HostPane({
   const zoneId = /^[a-f0-9]{32}$/i.test(route.zoneId) ? route.zoneId : "";
   const workersDev = isWorkersDev(route);
   const script = route.target.trim();
-  const writesAllowed = pane.preview === false && pane.cloudOrigin !== "";
+  const writesAllowed = pane.preview === false;
   const project = projectHostnames(pane.routes, route.target);
   const projectHosts = project.includes(host) ? project : [...project, host].sort();
   const projectKey = projectHosts.join(",");
   const [health, setHealth] = useState<HostHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(pane.cloudOrigin ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [overlay, setOverlay] = useState<Overlay>({});
@@ -255,21 +254,15 @@ export function HostPane({
     setNotice("");
     setModal(null);
     setAnalytics(null);
-    setAnalyticsStatus(zoneId && pane.cloudOrigin ? "loading" : "idle");
-    setStatus(pane.cloudOrigin ? "loading" : "ready");
-  }, [pane.cloudOrigin, host, zoneId, route.type]);
+    setAnalyticsStatus(zoneId ? "loading" : "idle");
+    setStatus("loading");
+  }, [host, zoneId, route.type]);
 
   useEffect(() => {
-    if (!pane.cloudOrigin) {
-      setHealth(null);
-      setStatus("ready");
-      return;
-    }
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
     void connectHostHealth(
-      pane.cloudOrigin,
       { host, zoneId: zoneId || undefined, script: script || undefined, type: route.type, hosts: projectHosts },
       controller.signal,
     )
@@ -290,17 +283,17 @@ export function HostPane({
         setStatus("error");
       });
     return () => controller.abort();
-  }, [pane.cloudOrigin, host, zoneId, script, route.type, projectKey, tick]);
+  }, [host, zoneId, script, route.type, projectKey, tick]);
 
   useEffect(() => {
-    if (!pane.cloudOrigin || !zoneId || workersDev) {
+    if (!zoneId || workersDev) {
       setAnalytics(null);
       setAnalyticsStatus("idle");
       return;
     }
     const controller = new AbortController();
     setAnalyticsStatus((current) => (current === "ready" ? "ready" : "loading"));
-    void connectHostAnalytics(pane.cloudOrigin, host, zoneId, controller.signal)
+    void connectHostAnalytics(host, zoneId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setAnalytics(row);
@@ -312,7 +305,7 @@ export function HostPane({
         setAnalyticsStatus("ready");
       });
     return () => controller.abort();
-  }, [pane.cloudOrigin, host, zoneId, workersDev, tick]);
+  }, [host, zoneId, workersDev, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;
@@ -344,7 +337,7 @@ export function HostPane({
     setNotice("");
     setOverlay((current) => ({ ...current, [key]: next ? "On" : "Off" }));
     try {
-      await connectHostEdge(pane.cloudOrigin, host, zoneId, setting, next ? "on" : "off");
+      await connectHostEdge(host, zoneId, setting, next ? "on" : "off");
       setModal(null);
       pane.onRefresh?.();
     } catch (reason: unknown) {
@@ -363,7 +356,7 @@ export function HostPane({
     setModalNotice("");
     setOverlay((current) => ({ ...current, ssl: SSL_OPTIONS.find((item) => item.value === value)?.label ?? value }));
     try {
-      const result = await connectHostSsl(pane.cloudOrigin, host, zoneId, value);
+      const result = await connectHostSsl(host, zoneId, value);
       setOverlay((current) => ({ ...current, ssl: result.ssl ?? current.ssl }));
       setModal(null);
       pane.onRefresh?.();
@@ -382,7 +375,7 @@ export function HostPane({
     setModalNotice("");
     setOverlay((current) => ({ ...current, minTls: value }));
     try {
-      const result = await connectHostMinTls(pane.cloudOrigin, host, zoneId, value);
+      const result = await connectHostMinTls(host, zoneId, value);
       setOverlay((current) => ({ ...current, minTls: result.minTls ?? current.minTls }));
       setModal(null);
       pane.onRefresh?.();
@@ -401,7 +394,7 @@ export function HostPane({
     setNotice("");
     setOverlay((current) => (action === "workers_dev" ? { ...current, workersDev: next } : { ...current, versionUrls: next }));
     try {
-      const result = await connectHostSubdomain(pane.cloudOrigin, host, script, action, next);
+      const result = await connectHostSubdomain(host, script, action, next);
       setOverlay((current) => ({ ...current, workersDev: result.enabled, versionUrls: result.versionUrls }));
       pane.onRefresh?.();
     } catch (reason: unknown) {
@@ -481,7 +474,7 @@ export function HostPane({
             }}
             onToggle={(rule) => {
               if (!rule.id || !rule.rulesetId) return;
-              void connectHostRuleEnable(pane.cloudOrigin, {
+              void connectHostRuleEnable({
                 host,
                 zoneId,
                 script,
@@ -498,7 +491,7 @@ export function HostPane({
             }}
             onDelete={(rule) => {
               if (!rule.id || !rule.rulesetId) return;
-              void connectHostRuleDelete(pane.cloudOrigin, {
+              void connectHostRuleDelete({
                 host,
                 zoneId,
                 script,
@@ -521,7 +514,6 @@ export function HostPane({
             access={access}
             hideAccess
             loading={loading}
-            cloudOrigin={pane.cloudOrigin}
             zoneId={zoneId}
             zoneName={live?.zone?.name ?? route.zoneName ?? ""}
             script={script}
@@ -585,7 +577,7 @@ export function HostPane({
             setBusy(true);
             setModalNotice("");
             const job = modal.rule?.id && modal.rule.rulesetId
-              ? connectHostRuleUpdate(pane.cloudOrigin, {
+              ? connectHostRuleUpdate({
                   host,
                   zoneId,
                   script,
@@ -597,7 +589,7 @@ export function HostPane({
                   enabled: draft.enabled,
                   config: { redirectTo: draft.to },
                 })
-              : connectHostRuleCreate(pane.cloudOrigin, {
+              : connectHostRuleCreate({
                   host,
                   zoneId,
                   script,
@@ -1162,7 +1154,6 @@ function RulesTab({
   rules,
   access,
   loading,
-  cloudOrigin,
   zoneId,
   zoneName,
   script,
@@ -1177,7 +1168,6 @@ function RulesTab({
   access: HostAccess[] | null;
   hideAccess?: boolean;
   loading: boolean;
-  cloudOrigin: string;
   zoneId: string;
   zoneName: string;
   script: string;
@@ -1218,7 +1208,7 @@ function RulesTab({
   function create(draft: RuleDraft) {
     void write(
       () =>
-        connectHostRuleCreate(cloudOrigin, {
+        connectHostRuleCreate({
           host,
           zoneId,
           script,
@@ -1235,7 +1225,7 @@ function RulesTab({
   function update(rule: HostRule, draft: RuleDraft) {
     void write(
       () =>
-        connectHostRuleUpdate(cloudOrigin, {
+        connectHostRuleUpdate({
           host,
           zoneId,
           script,
@@ -1254,7 +1244,7 @@ function RulesTab({
   function toggle(rule: HostRule) {
     void write(
       () =>
-        connectHostRuleEnable(cloudOrigin, {
+        connectHostRuleEnable({
           host,
           zoneId,
           script,
@@ -1270,7 +1260,7 @@ function RulesTab({
   function remove(rule: HostRule) {
     void write(
       () =>
-        connectHostRuleDelete(cloudOrigin, {
+        connectHostRuleDelete({
           host,
           zoneId,
           script,

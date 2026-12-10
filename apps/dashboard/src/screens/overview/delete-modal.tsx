@@ -49,13 +49,11 @@ const PLAN_ERRORS: Record<string, string> = {
 };
 
 export function DeleteModal({
-  cloudOrigin,
   context,
   onClose,
   onRemoveProject,
   onEnvironmentRemoved,
 }: {
-  cloudOrigin: string;
   context: DeleteContext;
   onClose: () => void;
   // Flarepunk-side removal of the whole project (record + memory + redirect).
@@ -104,7 +102,7 @@ export function DeleteModal({
     setPlanError("");
     setEmptyBuckets(new Set());
     setResults(null);
-    void connectTeardownPlan(cloudOrigin, target)
+    void connectTeardownPlan(target)
       .then((next) => {
         if (controller.aborted) return;
         setPlan(next);
@@ -118,7 +116,7 @@ export function DeleteModal({
     return () => {
       controller.aborted = true;
     };
-  }, [step, flarepunkOnly, targetKey, planFor, cloudOrigin, target]);
+  }, [step, flarepunkOnly, targetKey, planFor, target]);
 
   const subject = scope === "project" ? context.projectName : envLabel;
   const confirmName = plan?.confirm ?? "";
@@ -150,7 +148,7 @@ export function DeleteModal({
       const resources = deletable
         .filter((row) => !retryKeys || retryKeys.has(row.key))
         .map((row) => ({ kind: row.kind, id: row.id, ...(row.jurisdiction ? { jurisdiction: row.jurisdiction } : {}) }));
-      const response = await connectTeardown(cloudOrigin, target, {
+      const response = await connectTeardown(target, {
         confirm: confirmName,
         workers,
         resources,

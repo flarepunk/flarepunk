@@ -70,11 +70,6 @@ function workerAvailable(name: string, available?: readonly string[] | null): bo
   return available.includes(name);
 }
 
-export function iconSrc(origin: string | undefined, script: string | null | undefined): string | undefined {
-  if (!origin || !script) return undefined;
-  return `${origin.replace(/\/$/, "")}/connect/v1/icon?script=${encodeURIComponent(script)}`;
-}
-
 export function rememberIcon(memory: ProjectMemory, projectId: string, script: string): ProjectMemory {
   if (!projectId || !script || memory.icons[projectId] === script) return memory;
   const icons = { ...memory.icons };

@@ -1,4 +1,4 @@
-import { origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type Percentile = "p50" | "p75" | "p95";
 
@@ -36,15 +36,6 @@ export type VectorHealth = {
   } | null;
 };
 
-export async function connectVectorHealth(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<VectorHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/vector`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as VectorHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectVectorHealth(id: string, signal?: AbortSignal): Promise<VectorHealth> {
+  return connectPost<VectorHealth>("/connect/services/vector", { action: "health", id }, signal);
 }

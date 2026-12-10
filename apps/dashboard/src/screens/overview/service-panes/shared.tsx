@@ -107,7 +107,6 @@ export type ServicePaneProps = {
   tab?: ResourceTab;
   resource: Resource;
   workers: Worker[];
-  cloudOrigin: string;
   /** Connected Cloudflare account ID, for account-level services with no resource ID. */
   accountId?: string;
   preview: boolean;

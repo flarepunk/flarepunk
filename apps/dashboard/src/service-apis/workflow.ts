@@ -1,8 +1,8 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 // Cloudflare Workflows client. Mirrors the queue/d1 shape: one POST endpoint with an
 // `action` discriminator, plus a streaming GET for the initial health read.
-const PATH = "/cloud/v1/connect/services/workflow";
+const PATH = "/connect/services/workflow";
 
 export type WorkflowStatus =
   | "queued"
@@ -146,34 +146,23 @@ export type WorkflowSettingsResult = {
   retention: { successMs: number | null; errorMs: number | null };
 };
 
-function post<T>(cloudOrigin: string, body: Record<string, unknown>): Promise<T> {
-  return cloudPost<T>(cloudOrigin, PATH, body);
+function post<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>(PATH, body, signal);
 }
 
-export async function connectWorkflowHealth(
-  cloudOrigin: string,
+export function connectWorkflowHealth(
   id: string,
   range: WorkflowRange,
   signal?: AbortSignal,
 ): Promise<WorkflowHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}${PATH}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id, range }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as WorkflowHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+  return post<WorkflowHealth>({ action: "health", id, range }, signal);
 }
 
 export function connectWorkflowInstances(
-  cloudOrigin: string,
   id: string,
   next: { status?: WorkflowStatus | "all"; cursor?: string | null },
 ): Promise<WorkflowInstancePage> {
-  return post<WorkflowInstancePage>(cloudOrigin, {
+  return post<WorkflowInstancePage>({
     action: "instances",
     id,
     status: next.status && next.status !== "all" ? next.status : undefined,
@@ -181,48 +170,45 @@ export function connectWorkflowInstances(
   });
 }
 
-export function connectWorkflowInstance(cloudOrigin: string, id: string, instanceId: string): Promise<WorkflowInstanceDetail> {
-  return post<WorkflowInstanceDetail>(cloudOrigin, { action: "instance", id, instanceId });
+export function connectWorkflowInstance(id: string, instanceId: string): Promise<WorkflowInstanceDetail> {
+  return post<WorkflowInstanceDetail>({ action: "instance", id, instanceId });
 }
 
-export function connectWorkflowMetrics(cloudOrigin: string, id: string, range: WorkflowRange): Promise<WorkflowMetrics> {
-  return post<WorkflowMetrics>(cloudOrigin, { action: "metrics", id, range });
+export function connectWorkflowMetrics(id: string, range: WorkflowRange): Promise<WorkflowMetrics> {
+  return post<WorkflowMetrics>({ action: "metrics", id, range });
 }
 
 // Retry is the API's "restart" status change. `from` restarts at a specific step; omit it
 // to restart the instance from the beginning.
 export function connectWorkflowRetry(
-  cloudOrigin: string,
   id: string,
   instanceId: string,
   from?: { name: string; count?: number; type?: "do" | "sleep" | "waitForEvent" },
 ): Promise<{ status: WorkflowStatus | null }> {
-  return post<{ status: WorkflowStatus | null }>(cloudOrigin, { action: "retry", id, instanceId, from });
+  return post<{ status: WorkflowStatus | null }>({ action: "retry", id, instanceId, from });
 }
 
 export function connectWorkflowStatus(
-  cloudOrigin: string,
   id: string,
   instanceId: string,
   status: "pause" | "resume" | "terminate",
   rollback?: boolean,
 ): Promise<{ status: WorkflowStatus | null }> {
-  return post<{ status: WorkflowStatus | null }>(cloudOrigin, { action: "status", id, instanceId, status, rollback });
+  return post<{ status: WorkflowStatus | null }>({ action: "status", id, instanceId, status, rollback });
 }
 
-export function connectWorkflowDeleteInstance(cloudOrigin: string, id: string, instanceId: string): Promise<{ ok: boolean }> {
-  return post<{ ok: boolean }>(cloudOrigin, { action: "deleteInstance", id, instanceId });
+export function connectWorkflowDeleteInstance(id: string, instanceId: string): Promise<{ ok: boolean }> {
+  return post<{ ok: boolean }>({ action: "deleteInstance", id, instanceId });
 }
 
 export function connectWorkflowTrigger(
-  cloudOrigin: string,
   id: string,
   params: unknown,
   instanceId?: string,
 ): Promise<{ id: string | null }> {
-  return post<{ id: string | null }>(cloudOrigin, { action: "trigger", id, params, instanceId: instanceId || undefined });
+  return post<{ id: string | null }>({ action: "trigger", id, params, instanceId: instanceId || undefined });
 }
 
-export function connectWorkflowSettings(cloudOrigin: string, id: string, patch: WorkflowSettingsPatch): Promise<WorkflowSettingsResult> {
-  return post<WorkflowSettingsResult>(cloudOrigin, { action: "settings", id, ...patch });
+export function connectWorkflowSettings(id: string, patch: WorkflowSettingsPatch): Promise<WorkflowSettingsResult> {
+  return post<WorkflowSettingsResult>({ action: "settings", id, ...patch });
 }

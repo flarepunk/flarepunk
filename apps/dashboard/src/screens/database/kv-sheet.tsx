@@ -10,7 +10,7 @@ const columns = [
   { key: "metadata", label: "Metadata", width: 240 },
 ];
 
-export function KvSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: string }) {
+export function KvSheet({ slug }: { slug: string }) {
   const [prefix, setPrefix] = useState("");
   const [cursors, setCursors] = useState<string[]>([""]);
   const [index, setIndex] = useState(0);
@@ -22,11 +22,10 @@ export function KvSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
   useRecordCrumb(recordLabel(view?.namespace.name || slug, "KV"));
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     let cancelled = false;
     setLoading(true);
     setError("");
-    void connectKvView(cloudOrigin, slug, { prefix, cursor })
+    void connectKvView(slug, { prefix, cursor })
       .then((result) => {
         if (!cancelled) setView(result);
       })
@@ -47,7 +46,7 @@ export function KvSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, slug, prefix, cursor, index, refresh]);
+  }, [slug, prefix, cursor, index, refresh]);
 
   const rows: RecordRow[] = (view?.rows ?? []).map((row) => ({
     id: row.key,
@@ -83,7 +82,7 @@ export function KvSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
       editableKey="value"
       onCommit={async (updates) => {
         try {
-          await connectKvUpdate(cloudOrigin, slug, { updates: updates.map((update) => ({ key: update.id, value: update.value })) });
+          await connectKvUpdate(slug, { updates: updates.map((update) => ({ key: update.id, value: update.value })) });
           setRefresh((current) => current + 1);
         } catch (reason: unknown) {
           throw new Error(notice(reason instanceof Error ? reason.message : "request_failed"));
@@ -91,7 +90,7 @@ export function KvSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: stri
       }}
       onDelete={async (ids) => {
         try {
-          await connectKvUpdate(cloudOrigin, slug, { deletes: ids });
+          await connectKvUpdate(slug, { deletes: ids });
           setRefresh((current) => current + 1);
         } catch (reason: unknown) {
           throw new Error(notice(reason instanceof Error ? reason.message : "request_failed"));

@@ -33,8 +33,9 @@ import { AgentReconnectBanner } from "../../live/agent-reconnect-banner.tsx";
 import { glowClass } from "../../live/glow.ts";
 import { glowPhase } from "../../live/glow-lifecycle.ts";
 import { PresenceChip } from "../../live/presence-chip.tsx";
-import { applyPreviewGraph, connectBuildCurrent, connectEnvironments, connectFreeTier, connectLogin, connectPreview, connectPreviewStatus, connectPreviews, connectRepoBranches, connectRepoPreview, connectSourceRepo, previewRoutes, productionRoutes, type ArchitectureLive, type BuildCurrent, type EnvironmentList, type FreeTier, type FreeTierCheck, type PreviewDetail, type PreviewList, type PreviewStatus, type WorkerPreview } from "../../connect-api.ts";
+import { applyPreviewGraph, connectBuildCurrent, connectEnvironments, connectFreeTier, connectPreview, connectPreviewStatus, connectPreviews, connectRepoBranches, connectRepoPreview, connectSourceRepo, previewRoutes, productionRoutes, reconnectCloudflare, type ArchitectureLive, type BuildCurrent, type EnvironmentList, type FreeTier, type FreeTierCheck, type PreviewDetail, type PreviewList, type PreviewStatus, type WorkerPreview } from "../../connect-api.ts";
 import { createPreviewCache } from "./preview-cache.ts";
+import { previewMedia } from "../../authorized-media.ts";
 import { type Branch, type RepoLink } from "../code/model.ts";
 import { type Health, type OverviewModel, type Resource, type Route, type Worker, type ZoneRules } from "./model.ts";
 // Uses .fp-skeleton from global styles for loading placeholders.
@@ -80,8 +81,6 @@ export function Overview({
   live,
   liveLoading,
   liveNotice,
-  previewHref,
-  cloudOrigin,
   accountId = "",
   previewListTick = 0,
   search = "",
@@ -102,8 +101,6 @@ export function Overview({
   live: ArchitectureLive | null;
   liveLoading: boolean;
   liveNotice: string;
-  previewHref: string;
-  cloudOrigin: string;
   /** Connected Cloudflare account, shown as the ID for account-level services. */
   accountId?: string;
   /** Bumped by app.tsx when an MCP event changed this Worker's previews. */
@@ -193,19 +190,19 @@ export function Overview({
   }, [map?.name]);
 
   useEffect(() => {
-    if (!cloudOrigin || !map || previewListTick === 0) return;
+    if (!map || previewListTick === 0) return;
     const controller = new AbortController();
-    void connectPreviews(cloudOrigin, controller.signal)
+    void connectPreviews(controller.signal)
       .then((next) => setPreviewList(next))
       .catch(() => {});
     return () => controller.abort();
   }, [previewListTick]);
 
   useEffect(() => {
-    if (!cloudOrigin || !map) return;
+    if (!map) return;
     const controller = new AbortController();
     setPreviewList(null);
-    void connectPreviews(cloudOrigin, controller.signal)
+    void connectPreviews(controller.signal)
       .then((next) => setPreviewList(next))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -213,31 +210,27 @@ export function Overview({
         setPreviewNotice(error instanceof Error ? error.message : "");
       });
     return () => controller.abort();
-  }, [cloudOrigin, map?.name]);
+  }, [map?.name]);
 
   useEffect(() => {
-    if (!cloudOrigin || !map) return;
+    if (!map) return;
     const controller = new AbortController();
     setEnvironmentList(null);
-    void connectEnvironments(cloudOrigin, controller.signal)
+    void connectEnvironments(controller.signal)
       .then((next) => setEnvironmentList(next))
       .catch(() => {
         if (controller.signal.aborted) return;
         setEnvironmentList({ status: "unavailable", environments: [] });
       });
     return () => controller.abort();
-  }, [cloudOrigin, map?.name]);
+  }, [map?.name]);
 
   useEffect(() => {
     if (!map) return;
-    if (!cloudOrigin) {
-      setRepo(null);
-      return;
-    }
     const controller = new AbortController();
     setRepo(undefined);
     const rev = repoRev.current;
-    void connectSourceRepo(cloudOrigin, controller.signal)
+    void connectSourceRepo(controller.signal)
       .then((next) => {
         if (!controller.signal.aborted && repoRev.current === rev) setRepo(next);
       })
@@ -245,7 +238,7 @@ export function Overview({
         if (!controller.signal.aborted && repoRev.current === rev) setRepo(null);
       });
     return () => controller.abort();
-  }, [cloudOrigin, map?.name]);
+  }, [map?.name]);
 
   // A Worker with no versions has no production view; open its newest preview instead.
   const previewOnly = map?.previewOnly === true;
@@ -257,7 +250,7 @@ export function Overview({
 
   useEffect(() => {
     const script = map?.name ?? "";
-    if (!cloudOrigin || !previewSlug || !script) {
+    if (!previewSlug || !script) {
       setPreviewDetail(null);
       setDetailFor("");
       setStatusPending(false);
@@ -293,7 +286,7 @@ export function Overview({
       if (statusDone) setStatusPending(false);
     };
 
-    void connectPreview(cloudOrigin, slug, controller.signal)
+    void connectPreview(slug, controller.signal)
       .then((next) => {
         detail = next;
         show();
@@ -312,7 +305,7 @@ export function Overview({
         // A cached copy is still useful; only surface the error when there is nothing to show.
         if (!hit) setPreviewNotice(code === "reconnect" ? "Reconnect Cloudflare to read previews." : "Could not load that preview.");
       });
-    void connectPreviewStatus(cloudOrigin, slug, controller.signal)
+    void connectPreviewStatus(slug, controller.signal)
       .then((next) => {
         if (next) status = next;
       })
@@ -324,7 +317,7 @@ export function Overview({
         else setStatusPending(false);
       });
     return () => controller.abort();
-  }, [cloudOrigin, map?.name, previewSlug, previewTick]);
+  }, [map?.name, previewSlug, previewTick]);
 
   const selection = selectionFromSearch(search);
   const view = selection ? (viewForSelection(selection, branchWorkers, routes) ?? fallbackView(selection)) : null;
@@ -357,8 +350,6 @@ export function Overview({
           repo={repo}
           liveNotice={liveNotice}
           liveLoading={liveLoading}
-          cloudOrigin={cloudOrigin}
-          previewHref={previewSlug ? `${previewHref}?preview=${encodeURIComponent(previewSlug)}` : previewHref}
           previewList={previewList}
           previewSlug={previewSlug}
           previewDetail={previewDetail}
@@ -433,7 +424,6 @@ export function Overview({
           workers={branchWorkers}
           primary={map.name}
           previewName={previewSlug}
-          cloudOrigin={cloudOrigin}
           focus={viewingPreview && previewDetail ? map.name : undefined}
           onCreated={() => {
             setPreviewTick((tick) => tick + 1);
@@ -443,20 +433,18 @@ export function Overview({
       )}
       {branchPicker && map && repo ? (
         <BranchPicker
-          cloudOrigin={cloudOrigin}
           repo={repo}
           taken={previewList?.status === "ok" ? previewList.previews : []}
           onClose={() => setBranchPicker(false)}
           onStarted={(branch) => {
             setBranchPicker(false);
             setPreviewNotice(`Preview build started for ${branch}.`);
-            void connectPreviews(cloudOrigin).then(setPreviewList).catch(() => {});
+            void connectPreviews().then(setPreviewList).catch(() => {});
           }}
         />
       ) : null}
       {deleting && map && onRemoveProject ? (
         <DeleteModal
-          cloudOrigin={cloudOrigin}
           context={deleteContext(map.name, projectName, previewSlug, environmentList, attachedWorkers)}
           onClose={() => setDeleting(false)}
           onRemoveProject={onRemoveProject}
@@ -467,7 +455,7 @@ export function Overview({
               setPreviewSlug("");
               setPreviewDetail(null);
               setPreviewNotice(previewOnly ? "" : `Removed the ${preview} preview.`);
-              void connectPreviews(cloudOrigin).then(setPreviewList).catch(() => {});
+              void connectPreviews().then(setPreviewList).catch(() => {});
             }
             await onEnvironmentRemoved?.({ preview, script, production });
             if (preview) onRefresh();
@@ -482,7 +470,6 @@ export function Overview({
         <EdgeSecuritySection
           routes={routes}
           view={viewingPreview ? "preview" : "production"}
-          cloudOrigin={cloudOrigin}
           preview={Boolean(previewSlug)}
           onRefresh={onRefresh}
         />
@@ -498,17 +485,14 @@ export function Overview({
           source: previewSlug ? previewDetail?.source : live?.source,
           repo: repo ?? null,
           openUrl: workerOpenUrl(previewSlug, previewDetail?.url, map),
-          cloudOrigin,
           onRefresh,
         })}
         servicePane={servicePaneContext(selection, branchWorkers, routes, map, {
-          cloudOrigin,
           accountId,
           onRefresh,
           preview: Boolean(previewSlug),
         })}
         hostPane={hostPaneContext(selection, routes, {
-          cloudOrigin,
           onRefresh,
           preview: Boolean(previewSlug),
           rules: live?.rules,
@@ -527,8 +511,6 @@ function Header({
   repo,
   liveNotice,
   liveLoading,
-  cloudOrigin,
-  previewHref,
   previewList,
   previewSlug,
   previewDetail,
@@ -553,8 +535,6 @@ function Header({
   repo: RepoLink | null | undefined;
   liveNotice: string;
   liveLoading: boolean;
-  cloudOrigin: string;
-  previewHref: string;
   previewList: PreviewList | null;
   previewSlug: string;
   previewDetail: PreviewDetail | null;
@@ -588,8 +568,8 @@ function Header({
   const branchCount = previewList?.status === "ok" ? previewList.previews.length : null;
   // ok (including 0 items) and reconnect stay openable. unavailable is not an empty list.
   const previewsDisabled = !previewList || previewList.status === "unavailable";
-  const build = useCurrentBuild(cloudOrigin, map.name);
-  const freeTier = useFreeTier(cloudOrigin, map);
+  const build = useCurrentBuild(map.name);
+  const freeTier = useFreeTier(map);
 
   const hosts = splitProductionHosts(routes);
   const lastDeployed = relativeFrom(branch?.deployedOn ?? map.facts.find((fact) => fact.label === "Last deployed")?.value ?? "");
@@ -704,7 +684,7 @@ function Header({
                     {branch ? "Visit preview" : "Visit site"}
                   </HeroButton>
                 ) : null}
-                <DeploymentsControl cloudOrigin={cloudOrigin} scriptName={map.name} previewSlug={previewSlug} onRolledBack={onRolledBack} />
+                <DeploymentsControl scriptName={map.name} previewSlug={previewSlug} onRolledBack={onRolledBack} />
               </>
             )}
           </div>
@@ -712,7 +692,7 @@ function Header({
         </div>
         <div className={`min-w-0 w-full p-7 pb-0 transition-opacity lg:w-fit lg:shrink-0 lg:p-[28px_28px_0_0] ${previewSwitching ? "opacity-60" : ""}`}>
           <BrowserFrame
-            preview={previewHref && (previewSlug || site) ? previewHref : undefined}
+            preview={previewSlug || site ? previewMedia(previewSlug) : null}
             siteStatus={previewSlug ? branch?.siteStatus : siteStatus}
             address={address}
           />
@@ -867,7 +847,7 @@ function UrlRow({ label, caption, href, extra = 0 }: { label: string; caption?: 
 }
 
 // Re-checks when the detected graph changes (bindings added/removed), not on every model refresh.
-function useFreeTier(cloudOrigin: string, map: OverviewModel): FreeTier | null {
+function useFreeTier(map: OverviewModel): FreeTier | null {
   const [result, setResult] = useState<FreeTier | null>(null);
   const graph = map.workers
     .map((worker) => `${worker.script}:${worker.resources.map((resource) => `${resource.kind}=${resource.detail}`).sort().join(",")}`)
@@ -875,9 +855,8 @@ function useFreeTier(cloudOrigin: string, map: OverviewModel): FreeTier | null {
     .join("|");
   useEffect(() => {
     setResult(null);
-    if (!cloudOrigin) return;
     const controller = new AbortController();
-    void connectFreeTier(cloudOrigin, controller.signal)
+    void connectFreeTier(controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) setResult(next);
       })
@@ -885,7 +864,7 @@ function useFreeTier(cloudOrigin: string, map: OverviewModel): FreeTier | null {
         if (!controller.signal.aborted) setResult(null);
       });
     return () => controller.abort();
-  }, [cloudOrigin, map.name, graph]);
+  }, [map.name, graph]);
   return result;
 }
 
@@ -1062,17 +1041,16 @@ function ContextSwitch({
 
 const BUILD_POLL_MS = 12_000;
 
-function useCurrentBuild(cloudOrigin: string, scriptName: string): BuildCurrent | null {
+function useCurrentBuild(scriptName: string): BuildCurrent | null {
   const [build, setBuild] = useState<BuildCurrent | null>(null);
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
 
     const tick = () => {
-      void connectBuildCurrent(cloudOrigin, controller.signal)
+      void connectBuildCurrent(controller.signal)
         .then((next) => {
           if (stopped || controller.signal.aborted) return;
           setBuild(next);
@@ -1089,7 +1067,7 @@ function useCurrentBuild(cloudOrigin: string, scriptName: string): BuildCurrent 
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [cloudOrigin, scriptName]);
+  }, [scriptName]);
 
   return build;
 }
@@ -1196,13 +1174,11 @@ function labelCase(value: string): string {
 }
 
 function BranchPicker({
-  cloudOrigin,
   repo,
   taken,
   onClose,
   onStarted,
 }: {
-  cloudOrigin: string;
   repo: RepoLink;
   taken: WorkerPreview[];
   onClose: () => void;
@@ -1217,7 +1193,7 @@ function BranchPicker({
 
   useEffect(() => {
     const controller = new AbortController();
-    void connectRepoBranches(cloudOrigin, controller.signal)
+    void connectRepoBranches(controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         setStatus(next.status);
@@ -1229,7 +1205,7 @@ function BranchPicker({
         setStatus(code === "reconnect" ? "reconnect" : "unavailable");
       });
     return () => controller.abort();
-  }, [cloudOrigin]);
+  }, []);
 
   const used = new Set(taken.flatMap((row) => [row.name, row.slug, row.id].map((value) => value.toLowerCase())));
   const selectable = (rows ?? []).filter((row) => !row.production && !used.has(row.name.toLowerCase()));
@@ -1240,7 +1216,7 @@ function BranchPicker({
     setBusy(name);
     setNotice("");
     try {
-      await connectRepoPreview(cloudOrigin, name, { mode: "default", copyFromProduction: false });
+      await connectRepoPreview(name, { mode: "default", copyFromProduction: false });
       onStarted(name);
     } catch (error) {
       const code = error instanceof Error ? error.message : "request_failed";
@@ -1269,7 +1245,7 @@ function BranchPicker({
                 <Text variant="secondary" size="sm">
                   Reconnect Cloudflare to read branches and start a preview build.
                 </Text>
-                <Button variant="secondary" onClick={() => window.location.assign(connectLogin(cloudOrigin))}>
+                <Button variant="secondary" onClick={() => reconnectCloudflare()}>
                   Reconnect Cloudflare
                 </Button>
               </div>
@@ -1565,14 +1541,12 @@ function PowersSection({
   workers: sourceWorkers,
   primary,
   previewName,
-  cloudOrigin,
   focus,
   onCreated,
 }: {
   workers: Worker[];
   primary: string;
   previewName: string;
-  cloudOrigin: string;
   focus?: string;
   onCreated: () => void;
 }) {
@@ -1722,7 +1696,6 @@ function PowersSection({
     </section>
     {adding ? (
       <AddServiceModal
-        cloudOrigin={cloudOrigin}
         workers={workers}
         primary={primary}
         previewName={previewName}
@@ -2118,7 +2091,6 @@ function hostPaneContext(
   selection: CanvasSelection,
   routes: Route[],
   extra: {
-    cloudOrigin: string;
     onRefresh?: () => void;
     preview: boolean;
     rules?: ZoneRules;
@@ -2135,7 +2107,6 @@ function hostPaneContext(
     routes,
     rules: extra.rules,
     zeroTrust: extra.zeroTrust,
-    cloudOrigin: extra.cloudOrigin,
     preview: extra.preview,
     onRefresh: extra.onRefresh,
   };
@@ -2146,7 +2117,7 @@ function servicePaneContext(
   workers: Worker[],
   routes: Route[],
   _map: OverviewModel | null,
-  extra: { cloudOrigin: string; accountId?: string; onRefresh?: () => void; preview: boolean },
+  extra: { accountId?: string; onRefresh?: () => void; preview: boolean },
 ): ServicePaneProps | null {
   if (selection.type !== "resource") return null;
   const matches = (resource: Resource) => resource.kind === selection.kind && resourceKey(resource) === selection.id;
@@ -2158,7 +2129,6 @@ function servicePaneContext(
     view,
     resource,
     workers: owning,
-    cloudOrigin: extra.cloudOrigin,
     accountId: extra.accountId,
     preview: extra.preview,
     productionTarget: resource.relation?.target ?? null,
@@ -2171,7 +2141,7 @@ function workerPaneContext(
   workers: Worker[],
   routes: Route[],
   map: OverviewModel | null,
-  extra: { source?: string | null; repo: RepoLink | null; openUrl: string; cloudOrigin: string; onRefresh?: () => void },
+  extra: { source?: string | null; repo: RepoLink | null; openUrl: string; onRefresh?: () => void },
 ): WorkerPaneContext | null {
   if (selection.type !== "worker") return null;
   const worker = workers.find((item) => item.script === selection.script);
@@ -2187,7 +2157,6 @@ function workerPaneContext(
     openUrl: map?.name === worker.script ? extra.openUrl || ownUrl : ownUrl || extra.openUrl,
     freeTierEligible: map?.freeTierEligible ?? false,
     isPrimary: map?.name === worker.script,
-    cloudOrigin: extra.cloudOrigin,
     onRefresh: extra.onRefresh,
   };
 }

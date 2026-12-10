@@ -2,7 +2,6 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Text } from "@cloudflare/kumo/components/text";
 import {
   CheckCircleIcon,
-  CheckIcon,
   CircleDashedIcon,
   CircleNotchIcon,
   CloudIcon,
@@ -12,12 +11,15 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
+import { loadConfig, parseScopes, type DashboardConfig } from "../config.ts";
+import { progressFor, type ConnectProgress, type ProgressState, type StepState } from "../connect-progress.ts";
+import { beginSignIn, saveRuntimeUrl } from "../runtime-session.ts";
+import { hasRuntime, runtimeOrigin } from "../service-apis/transport.ts";
 import {
   accountLabel,
   connectArchitecture,
   connectArchitectureLive,
   connectClearWorker,
-  connectLogin,
   connectSelect,
   connectStatus,
   connectWorkers,
@@ -28,21 +30,36 @@ import {
 import type { OverviewModel } from "./overview/model.ts";
 import { loadConnectOutages, type ConnectOutage } from "../cloudflare-status.ts";
 import { initials } from "../shell/mark.tsx";
+import { McpEndpoint } from "./mcp-endpoint.tsx";
 import { ErrorText } from "./page.tsx";
 
+/** Shown instead of the sign-in button when /config.json has no public client: there is no other way in. */
+export const UNCONFIGURED = "This Flarepunk install is not configured (oauthClientId missing)";
+
 const errors: Record<string, string> = {
-  oauth_not_configured: "Add OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET to apps/cloud/.dev.vars, then restart pnpm dev:cloud.",
+  no_runtime: "This browser has no backend yet. Connect Cloudflare to set one up.",
   invalid_scope: "Cloudflare rejected a requested scope. Add that scope on the OAuth client, then connect again.",
-  oauth_failed: "Cloudflare did not complete the grant. Check the client secret, redirect URI, and read scopes.",
+  oauth_failed: "Cloudflare did not complete the sign-in. Try again.",
   oauth_no_refresh: "The grant cannot be refreshed. Enable refresh grants on the OAuth client and connect again.",
   oauth_no_account: "Cloudflare did not return an account for this grant.",
   invalid_state: "That login expired. Connect again.",
+  access_denied: "You did not approve access in Cloudflare. Connect again when you are ready.",
+  not_owner: "That Cloudflare account is not the one this backend belongs to. Sign in with the account that set it up.",
+  already_installed: "This backend is already installed. Sign in again to connect to it.",
+  provisioner_not_configured: "First connect is not configured on this build. Set OAUTH_PUBLIC_CLIENT_ID and PROVISIONER_SEAL_KEY on the cloud Worker.",
+  continuation_invalid: "That setup session expired. Connect again.",
+  needs_confirmation: "Flarepunk stopped before changing anything. Confirm the resources it may reuse, then try again.",
+  conflict: "A resource with that name exists and is not Flarepunk's. Nothing was changed.",
+  runtime_unreachable: "Your backend did not answer. Check the URL, then try again.",
+  runtime_url_invalid: "That does not look like a backend URL.",
+  auth_exchange_failed: "Your backend could not finish the sign-in. Try again.",
+  reconnect_required: "Your Cloudflare grant needs renewing. Sign in again.",
+  stream_incomplete: "Setup stopped before it finished. Try again; it resumes where it left off.",
   rate_limited: "Too many login attempts. Wait a minute and try again.",
   not_connected: "Connect Cloudflare first.",
   worker_not_found: "That Worker is not in the granted account.",
   worker_list_failed: "Could not list Workers. The grant may be missing workers-scripts.metadata_read.",
-  connection_status_failed: "The connect service is not running. Start it with pnpm dev.",
-  connection_disconnect_failed: "Could not log out.",
+  connection_status_failed: "Could not read your backend's status. Try again in a moment.",
   worker_clear_failed: "Could not disconnect that Worker.",
   name_taken: "A project with that name already exists in this organization.",
   worker_select_failed: "Could not save that Worker.",
@@ -50,26 +67,30 @@ const errors: Record<string, string> = {
   live_failed: "Could not load live Worker details.",
 };
 
-const access = [
-  { title: "Workers", detail: "Read script names and metadata" },
-  { title: "DNS and routes", detail: "Read zones, DNS records, and routes" },
-  { title: "Storage", detail: "Read D1 databases, KV namespaces, and queues" },
-  { title: "Observability", detail: "Read request and error metrics when Cloudflare returns them" },
+/** The four resources first connect creates, in the user's own account. */
+const created = [
+  { title: "Worker flarepunk-runtime", detail: "Your backend: projects, settings, activity and the Cloudflare grant." },
+  { title: "Worker flarepunk-mcp", detail: "MCP front door for AI agents. It forwards to the runtime." },
+  { title: "D1 database flarepunk-data", detail: "Store of record for your projects, settings and activity." },
+  { title: "KV namespace flarepunk-cache", detail: "Cache and screenshots, rebuildable from D1 and the Cloudflare API." },
+];
+
+/** The write scopes are the ones that would otherwise look alarming; each gets its reason. */
+const scopeReasons = [
+  { scope: "workers-scripts.edit", detail: "Deploy and update your backend." },
+  { scope: "d1.write", detail: "Create and migrate flarepunk-data, and D1 edits you make." },
+  { scope: "workers-kv-storage.write", detail: "Create flarepunk-cache, and KV edits you make." },
 ];
 
 export type ConnectMode = "grant" | "bootstrap" | "assign" | "rebind";
 
-type Step = { title: string; detail: string; state: "done" | "active" | "wait" };
-
 export function Connect({
-  cloudOrigin,
   projectName,
   mode,
   ensureProject,
   onWorkerCleared,
   onSelected,
 }: {
-  cloudOrigin: string;
   projectName: string;
   mode: ConnectMode;
   ensureProject: (scriptName: string) => Promise<void>;
@@ -77,6 +98,7 @@ export function Connect({
   onSelected: (scriptName: string, ready?: { map: OverviewModel; live: ArchitectureLive | null; liveNotice: string }) => void;
 }) {
   const [status, setStatus] = useState<ConnectStatus | null>(null);
+  const [config, setConfig] = useState<DashboardConfig | null>(null);
   const [workers, setWorkers] = useState<WorkerChoice[] | null>(null);
   const [picked, setPicked] = useState("");
   const [query, setQuery] = useState("");
@@ -89,6 +111,8 @@ export function Connect({
   const [warming, setWarming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  // Bumped when this browser starts pointing at a backend it was told about instead of signing in to install one.
+  const [reload, setReload] = useState(0);
   const leaveTimer = useRef<number | null>(null);
   const listAbort = useRef<AbortController | null>(null);
   const saveAbort = useRef<AbortController | null>(null);
@@ -103,7 +127,7 @@ export function Connect({
     setListing(true);
     setListNote("");
     try {
-      const list = await connectWorkers(cloudOrigin, ac.signal);
+      const list = await connectWorkers(ac.signal);
       if (gen !== listGen.current) return;
       setWorkers(list);
       setPicked((current) => (current && list.some((worker) => worker.name === current) ? current : list[0]?.name ?? ""));
@@ -121,7 +145,7 @@ export function Connect({
         return;
       }
       setWorkers([]);
-      setListNote(message(reason));
+      setListNote(connectErrorMessage(reason));
     }
   }
 
@@ -135,8 +159,13 @@ export function Connect({
     let stopped = false;
     const ac = new AbortController();
     void (async () => {
+      // No backend yet: the sign-in card is the whole screen until /callback installs one. Nothing to ask.
+      if (!hasRuntime()) {
+        setStatus({ status: "disconnected" });
+        return;
+      }
       try {
-        const next = await connectStatus(cloudOrigin, ac.signal);
+        const next = await connectStatus(ac.signal);
         if (stopped) return;
         setStatus(next);
         if (next.status === "connected" && (!next.scriptName || mode === "assign" || mode === "rebind")) {
@@ -144,7 +173,8 @@ export function Connect({
         }
       } catch (reason: unknown) {
         if (stopped || isAbort(reason)) return;
-        setError(message(reason));
+        // No bearer in this tab is not a failure: the sign-in card below is the answer, and it says so.
+        if (!(reason instanceof Error && reason.message === "reconnect_required")) setError(connectErrorMessage(reason));
         setStatus({ status: "disconnected" });
       }
     })();
@@ -156,20 +186,42 @@ export function Connect({
       listAbort.current?.abort();
       saveAbort.current?.abort();
     };
-  }, [cloudOrigin]);
+  }, [reload]);
+
+  useEffect(() => {
+    let stopped = false;
+    void loadConfig()
+      .then((next) => {
+        if (!stopped) setConfig(next);
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+    };
+  }, []);
 
   function startLogin() {
+    if (!config?.oauthClientId) {
+      setError(UNCONFIGURED);
+      return;
+    }
     setError("");
     setOpening(true);
     if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
     leaveTimer.current = window.setTimeout(() => {
       leaveTimer.current = null;
-      window.location.assign(connectLogin(cloudOrigin));
+      // The public client (PKCE, no secret) sends the browser to Cloudflare and comes back on /callback, which drives
+      // the provisioner on first connect and the runtime's own exchange after that.
+      void beginSignIn(config)
+        .then((url) => window.location.assign(url))
+        .catch(() => {
+          setOpening(false);
+          setError(connectErrorMessage(new Error("invalid_state")));
+        });
     }, 450);
   }
 
-  function cancel() {
-    if (opening) {
+  function cancel() {    if (opening) {
       if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
       leaveTimer.current = null;
       setOpening(false);
@@ -196,8 +248,7 @@ export function Connect({
   }
 
   async function choose() {
-    if (!picked) return;
-    saveAbort.current?.abort();
+    if (!picked) return;    saveAbort.current?.abort();
     const ac = new AbortController();
     saveAbort.current = ac;
     setSaving(true);
@@ -205,19 +256,19 @@ export function Connect({
     setAdding(false);
     setError("");
     try {
-      await connectSelect(cloudOrigin, picked, ac.signal);
+      await connectSelect(picked, ac.signal);
       if (ac.signal.aborted) return;
       setSaving(false);
       setWarming(true);
-      const map = await connectArchitecture(cloudOrigin, ac.signal);
+      const map = await connectArchitecture(ac.signal);
       if (ac.signal.aborted) return;
       let live: ArchitectureLive | null = null;
       let liveNotice = "";
       try {
-        live = await connectArchitectureLive(cloudOrigin, ac.signal);
+        live = await connectArchitectureLive(ac.signal);
       } catch (reason: unknown) {
         if (isAbort(reason) || ac.signal.aborted) return;
-        liveNotice = message(reason);
+        liveNotice = connectErrorMessage(reason);
       }
       if (ac.signal.aborted) return;
       setWarming(false);
@@ -232,7 +283,7 @@ export function Connect({
         setAdding(false);
         return;
       }
-      setError(message(reason));
+      setError(connectErrorMessage(reason));
       setSaving(false);
       setWarming(false);
       setAdding(false);
@@ -243,7 +294,7 @@ export function Connect({
     setDisconnecting(true);
     setError("");
     try {
-      await connectClearWorker(cloudOrigin);
+      await connectClearWorker();
       setStatus((current) => (current ? { ...current, status: "connected", scriptName: null } : { status: "connected" }));
       setChoosing(true);
       setPicked("");
@@ -251,53 +302,105 @@ export function Connect({
       onWorkerCleared();
       await loadWorkers(null);
     } catch (reason: unknown) {
-      setError(message(reason));
+      setError(connectErrorMessage(reason));
     } finally {
       setDisconnecting(false);
     }
+  }
+
+  /**
+   * A backend URL pasted on a browser that had none: the URL is stored (PasteBackend) and the connection is read again,
+   * which now signs in to that backend instead of provisioning a second one.
+   */
+  function usePastedBackend(): void {
+    setError("");
+    setStatus(null);
+    setReload((count) => count + 1);
   }
 
   const connected = status?.status === "connected";
   const busyLink = saving || warming || adding;
   const showConnected = mode !== "assign" && mode !== "rebind" && connected && Boolean(status?.scriptName) && !choosing && !listing && !busyLink && !opening;
   const showSelect = connected && !opening && !listing && !busyLink && !showConnected;
-  const progress = progressFor({ opening, listing, saving, warming, adding, status, workers, picked, project });
+  const progress = progressFor(progressState());
   const outages = useConnectOutages();
+
+  // This screen only signs in and lists Workers, which creates nothing, so its steps stop at the Worker list. The
+  // first-connect and returning steps belong to /callback, which drives the provisioner or the runtime.
+  function progressState(): ProgressState {
+    if (busyLink) {
+      return { flow: "grant", stage: "workers", detail: { account: accountDetail(status), workers: linkDetail() } };
+    }
+    if (listing) {
+      const account = accountDetail(status);
+      return {
+        flow: "grant",
+        stage: status?.accountId ? "workers" : "account",
+        detail: { account, workers: linkDetail() },
+      };
+    }
+    return {
+      flow: "grant",
+      stage: "authorize",
+      detail: { authorize: opening ? "Sending you to Cloudflare." : "Approve access in Cloudflare." },
+    };
+  }
+
+  function linkDetail(): string {
+    const worker = picked || "the Worker";
+    if (adding) return `Saving ${worker} as a project.`;
+    if (warming) return `Reading ${worker} into the project cache.`;
+    if (saving) return `Saving ${worker} for ${project}.`;
+    return "Asking Cloudflare for script names.";
+  }
+
+  const lead = busyLink
+    ? adding
+      ? "Keep this tab open. Adding this Worker as a project."
+      : warming
+        ? "Keep this tab open. Loading the project cache before the dashboard opens."
+        : "Keep this tab open. Saving the Worker you picked."
+    : listing
+      ? "Keep this tab open. Reading the account and its Workers."
+      : "Keep this tab open. You are about to leave for Cloudflare.";
 
   return (
     <div className="mx-auto flex w-full max-w-[560px] flex-col items-stretch gap-4">
       <OutageBanner items={outages} />
       {opening || listing || busyLink ? (
-        <ConnectingCard projectName={projectName} progress={progress} error={error} onCancel={cancel} />
+        <ConnectProgressCard projectName={projectName} progress={progress} lead={lead} error={error} onCancel={cancel} />
       ) : !status ? (
         <QuietCard title="Reading connection" detail="Checking whether this browser already has a Cloudflare grant." />
       ) : showConnected ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-kumo-line bg-kumo-base p-6">
-          <Text variant="heading" size="lg" as="h1">
-            Connected
-          </Text>
-          <Text variant="body">Account{accountLabel(status) ? ` · ${accountLabel(status)}` : ""}</Text>
-          <Text variant="body">Worker: {status.scriptName}</Text>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => onSelected(status.scriptName ?? "")}>
-              View overview
-            </Button>
-            <Button
-              disabled={disconnecting}
-              onClick={() => {
-                setChoosing(true);
-                setQuery("");
-                void loadWorkers(status.scriptName ?? null);
-              }}
-            >
-              Change worker
-            </Button>
-            <Button disabled={disconnecting} onClick={() => void disconnectWorker()}>
-              Disconnect worker
-            </Button>
+        <>
+          <div className="flex flex-col gap-3 rounded-xl border border-kumo-line bg-kumo-base p-6">
+            <Text variant="heading" size="lg" as="h1">
+              Connected
+            </Text>
+            <Text variant="body">Account{accountLabel(status) ? ` · ${accountLabel(status)}` : ""}</Text>
+            <Text variant="body">Worker: {status.scriptName}</Text>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" onClick={() => onSelected(status.scriptName ?? "")}>
+                View overview
+              </Button>
+              <Button
+                disabled={disconnecting}
+                onClick={() => {
+                  setChoosing(true);
+                  setQuery("");
+                  void loadWorkers(status.scriptName ?? null);
+                }}
+              >
+                Change worker
+              </Button>
+              <Button disabled={disconnecting} onClick={() => void disconnectWorker()}>
+                Disconnect worker
+              </Button>
+            </div>
+            <ErrorText>{error}</ErrorText>
           </div>
-          <ErrorText>{error}</ErrorText>
-        </div>
+          <McpEndpoint runtimeUrl={runtimeOrigin()} />
+        </>
       ) : showSelect ? (
         <SelectCard
           mode={mode}
@@ -314,6 +417,8 @@ export function Connect({
           onRetry={() => void loadWorkers(status.scriptName ?? null)}
           onChoose={choose}
         />
+      ) : config && !config.oauthClientId ? (
+        <QuietCard title={UNCONFIGURED} detail="This dashboard signs in with the public OAuth client named in /config.json. Set oauthClientId there and reload the page." />
       ) : status.status === "pending" ? (
         <IdleCard
           projectName={projectName}
@@ -323,15 +428,22 @@ export function Connect({
           onConnect={startLogin}
         />
       ) : (
-        <IdleCard
-          projectName={projectName}
-          title="Connect your Cloudflare account"
-          description={`Link a Cloudflare account so ${project} can read one Worker and its bindings. Flarepunk does not deploy or change that account.`}
-          error={error}
-          onConnect={startLogin}
-          showAccess
-          showSignup
-        />
+        <>
+          <IdleCard
+            projectName={projectName}
+            title="Connect your Cloudflare account"
+            headline="Your data stays in your Cloudflare account."
+            description="On first connect, Flarepunk sets up a small backend in the account you choose: two Workers (flarepunk-runtime, flarepunk-mcp), a D1 database (flarepunk-data) and a KV namespace (flarepunk-cache). Your projects, settings and activity are stored there, not on Flarepunk servers. It's designed to run comfortably within Cloudflare's free tier, and you can delete it any time."
+            error={error}
+            onConnect={startLogin}
+            scopes={config ? parseScopes(config.oauthScopes) : []}
+            docsUrl={config?.docsUrl ?? ""}
+            showDataNote
+            showSignup
+          />
+          {/* A new browser does not have to install anything: the account may already run a backend. */}
+          {hasRuntime() ? null : <PasteBackend onSaved={usePastedBackend} />}
+        </>
       )}
     </div>
   );
@@ -402,18 +514,24 @@ function statusLabel(status: string): string {
 function IdleCard({
   projectName,
   title,
+  headline = "",
   description,
   error,
   onConnect,
-  showAccess = false,
+  scopes = [],
+  docsUrl = "",
+  showDataNote = false,
   showSignup = false,
 }: {
   projectName: string;
   title: string;
+  headline?: string;
   description: string;
   error: string;
   onConnect: () => void;
-  showAccess?: boolean;
+  scopes?: string[];
+  docsUrl?: string;
+  showDataNote?: boolean;
   showSignup?: boolean;
 }) {
   return (
@@ -425,31 +543,19 @@ function IdleCard({
             <Text variant="heading" size="lg" as="h1">
               {title}
             </Text>
+            {headline ? <p className="text-sm font-medium text-kumo-default">{headline}</p> : null}
             <Text variant="secondary">{description}</Text>
           </div>
           <ErrorText>{error}</ErrorText>
         </div>
-        {showAccess ? (
-          <div className="flex flex-col gap-3.5 border-t border-kumo-line px-8 py-5">
-            <p className="text-[11px] font-medium tracking-[0.06em] text-kumo-subtle uppercase">This grant can read</p>
-            {access.map((item) => (
-              <div key={item.title} className="flex items-start gap-3">
-                <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-kumo-brand" aria-hidden />
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-kumo-default">{item.title}</p>
-                  <p className="text-xs text-kumo-subtle">{item.detail}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        {showDataNote ? <WhatWeCreate scopes={scopes} docsUrl={docsUrl} /> : null}
         <div className="flex flex-col gap-3.5 border-t border-kumo-line bg-kumo-recessed px-8 py-5">
           <Button variant="primary" className="w-full" icon={CloudIcon} onClick={onConnect}>
             Connect with Cloudflare
           </Button>
           <p className="flex items-center gap-1.5 text-xs text-kumo-subtle">
             <LockIcon className="size-3.5 shrink-0" aria-hidden />
-            Read-only OAuth. Log out from Account settings deletes our copy. Revoke the grant in Cloudflare.
+            Revoke the grant in Cloudflare at any time. Deleting the backend from your account removes the data.
           </p>
         </div>
       </section>
@@ -465,26 +571,81 @@ function IdleCard({
   );
 }
 
-function ConnectingCard({
+/** The disclosure behind the headline: what first connect creates, which scopes it needs, and the one disclosed hop. */
+function WhatWeCreate({ scopes, docsUrl }: { scopes: string[]; docsUrl: string }) {
+  return (
+    <details className="border-t border-kumo-line px-8 py-5">
+      <summary className="cursor-pointer text-[13px] font-medium text-kumo-default">What we create</summary>
+      <div className="mt-3.5 flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
+          {created.map((item) => (
+            <div key={item.title} className="flex items-start gap-3">
+              <CheckCircleIcon className="mt-0.5 size-3.5 shrink-0 text-kumo-brand" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-kumo-default">{item.title}</p>
+                <p className="text-xs text-kumo-subtle">{item.detail}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="text-[11px] font-medium tracking-[0.06em] text-kumo-subtle uppercase">Why these write scopes</p>
+          {scopeReasons.map((item) => (
+            <p key={item.scope} className="text-xs text-kumo-subtle">
+              <span className="font-medium text-kumo-default">{item.scope}</span> — {item.detail}
+            </p>
+          ))}
+        </div>
+        {scopes.length > 0 ? (
+          <div className="flex flex-col gap-1.5">
+            <p className="text-[11px] font-medium tracking-[0.06em] text-kumo-subtle uppercase">Scopes requested</p>
+            <p className="break-words text-xs text-kumo-subtle">{scopes.join(" ")}</p>
+          </div>
+        ) : null}
+        <p className="text-xs text-kumo-subtle">
+          During first setup your Cloudflare token passes through Flarepunk&apos;s setup service once. It isn&apos;t stored or logged. After
+          that the dashboard talks straight to your backend.
+        </p>
+        <a
+          className="text-xs font-medium text-kumo-default underline-offset-2 hover:underline"
+          href={docsUrl || "/privacy"}
+          {...(docsUrl ? { target: "_blank", rel: "noreferrer" } : {})}
+        >
+          Read the privacy page
+        </a>
+      </div>
+    </details>
+  );
+}
+
+/** The progress card both the connect screen and /callback draw. */
+export function ConnectProgressCard({
   projectName,
   progress,
-  error,
+  lead,
+  title = "Connecting to Cloudflare…",
+  error = "",
   onCancel,
 }: {
   projectName: string;
-  progress: ReturnType<typeof progressFor>;
-  error: string;
-  onCancel: () => void;
+  progress: ConnectProgress;
+  lead: string;
+  title?: string;
+  error?: string;
+  onCancel?: () => void;
 }) {
+  const current = progress.steps[progress.step - 1];
+  const live = current?.detail || current?.title || "";
+  const dots = Math.round((progress.percent / 100) * 5);
   return (
     <section className="overflow-hidden rounded-xl border border-kumo-line bg-kumo-base" aria-busy="true">
       <div className="flex flex-col gap-5 px-8 py-8">
-        <LinkGraphic projectName={projectName} filled={progress.dots} />
+        <LinkGraphic projectName={projectName} filled={dots} />
         <div className="flex flex-col gap-2">
           <Text variant="heading" size="lg" as="h1">
-            Connecting to Cloudflare…
+            {title}
           </Text>
-          <Text variant="secondary">{progress.lead}</Text>
+          <Text variant="secondary">{lead}</Text>
         </div>
       </div>
       <div className="flex flex-col gap-3.5 border-t border-kumo-line px-8 py-5">
@@ -494,7 +655,13 @@ function ConnectingCard({
             <li key={step.title} className="flex items-start gap-3">
               <StepMark state={step.state} />
               <div className="min-w-0">
-                <p className={`text-[13px] font-medium ${step.state === "wait" ? "text-kumo-inactive" : "text-kumo-default"}`}>{step.title}</p>
+                <p
+                  className={`text-[13px] font-medium ${
+                    step.state === "wait" ? "text-kumo-inactive" : step.state === "error" ? "text-kumo-danger" : "text-kumo-default"
+                  }`}
+                >
+                  {step.title}
+                </p>
                 {step.detail ? <p className="text-xs text-kumo-subtle">{step.detail}</p> : null}
               </div>
             </li>
@@ -504,7 +671,9 @@ function ConnectingCard({
       </div>
       <div className="flex flex-col gap-3.5 border-t border-kumo-line bg-kumo-recessed px-8 py-5">
         <div className="flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium text-kumo-default">Step {progress.step} of 4</span>
+          <span className="font-medium text-kumo-default">
+            Step {progress.step} of {progress.total}
+          </span>
           <span className="text-kumo-subtle">{progress.percent}%</span>
         </div>
         <div
@@ -513,18 +682,20 @@ function ConnectingCard({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress.percent}
-          aria-valuetext={progress.live}
+          aria-valuetext={live}
         >
           <div className="fp-connect-fill h-full rounded-full bg-kumo-brand" style={{ width: `${progress.percent}%` }} />
         </div>
         <div className="flex items-center justify-between gap-3">
           <p className="flex min-w-0 items-center gap-2 text-xs text-kumo-default" aria-live="polite">
             <span className="fp-connect-pulse size-1.5 shrink-0 rounded-full bg-kumo-brand" aria-hidden />
-            <span className="truncate">{progress.live}</span>
+            <span className="truncate">{live}</span>
           </p>
-          <Button variant="secondary" onClick={onCancel}>
-            Cancel
-          </Button>
+          {onCancel ? (
+            <Button variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+          ) : null}
         </div>
       </div>
     </section>
@@ -652,6 +823,58 @@ function SelectCard({
   );
 }
 
+/**
+ * The alternative to signing in on a browser that has no backend: paste the URL of the one this account already runs. The
+ * URL is the only thing stored (`fp-runtime-url`), and the next connection read signs in to it.
+ */
+function PasteBackend({ onSaved }: { onSaved: () => void }) {
+  const [value, setValue] = useState("");
+  const [note, setNote] = useState("");
+  function save(): void {
+    try {
+      saveRuntimeUrl(value);
+      setNote("");
+      onSaved();
+    } catch {
+      setNote("That is not a backend URL. Paste the https://…workers.dev address your backend was installed at.");
+    }
+  }
+  return (
+    <details className="rounded-xl border border-kumo-line bg-kumo-base px-6 py-4">
+      <summary className="cursor-pointer text-[13px] font-medium text-kumo-default">Already have a backend?</summary>
+      <form
+        className="mt-3 flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <label className="sr-only" htmlFor="backend-url">
+          Backend URL
+        </label>
+        <input
+          id="backend-url"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder="https://flarepunk-runtime.<account>.workers.dev"
+          autoComplete="off"
+          spellCheck={false}
+          className="h-9 rounded-md border border-kumo-line bg-kumo-control px-2.5 text-sm text-kumo-default outline-none placeholder:text-kumo-placeholder"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-kumo-subtle">
+            A new browser can point at the backend this account already runs instead of setting up a second one.
+          </p>
+          <Button variant="secondary" type="submit" disabled={!value.trim()}>
+            Use this backend
+          </Button>
+        </div>
+        <ErrorText>{note}</ErrorText>
+      </form>
+    </details>
+  );
+}
+
 function QuietCard({ title, detail }: { title: string; detail: string }) {
   return (
     <section className="rounded-xl border border-kumo-line bg-kumo-base px-8 py-8">
@@ -680,111 +903,15 @@ function LinkGraphic({ projectName, filled }: { projectName: string; filled: num
   );
 }
 
-function StepMark({ state }: { state: Step["state"] }) {
+function StepMark({ state }: { state: StepState }) {
   if (state === "done") return <CheckCircleIcon className="mt-0.5 size-3.5 shrink-0 text-kumo-success" weight="fill" aria-hidden />;
   if (state === "active") return <CircleNotchIcon className="fp-connect-spin mt-0.5 size-3.5 shrink-0 text-kumo-brand" aria-hidden />;
+  if (state === "error") return <WarningIcon className="mt-0.5 size-3.5 shrink-0 text-kumo-danger" weight="fill" aria-hidden />;
   return <CircleDashedIcon className="mt-0.5 size-3.5 shrink-0 text-kumo-inactive" aria-hidden />;
-}
-
-function progressFor({
-  opening,
-  listing,
-  saving,
-  warming,
-  adding,
-  status,
-  workers,
-  picked,
-  project,
-}: {
-  opening: boolean;
-  listing: boolean;
-  saving: boolean;
-  warming: boolean;
-  adding: boolean;
-  status: ConnectStatus | null;
-  workers: WorkerChoice[] | null;
-  picked: string;
-  project: string;
-}) {
-  if (saving || warming || adding) {
-    const lead = adding
-      ? "Keep this tab open. Adding this Worker as a project."
-      : warming
-        ? "Keep this tab open. Loading the project cache before the dashboard opens."
-        : "Keep this tab open. Saving the Worker you picked.";
-    const live = adding ? `Adding ${picked || "the Worker"} as a project…` : warming ? "Loading bindings, routes, and health…" : picked ? `Saving ${picked}…` : "Saving the Worker…";
-    const detail = adding
-      ? `Saving ${picked || "the Worker"} as a project.`
-      : warming
-        ? `Reading ${picked || "the Worker"} into the project cache.`
-        : `Saving ${picked || "the Worker"} for ${project}.`;
-    return {
-      percent: adding ? 96 : warming ? 92 : 72,
-      step: 4,
-      dots: 5,
-      lead,
-      live,
-      steps: [
-        done("Authorization approved", "Read-only grant saved."),
-        done("Account selected", accountDetail(status)),
-        done("Workers listed", workerCount(workers)),
-        active("Linking", detail),
-      ],
-    };
-  }
-  if (listing) {
-    const hasAccount = Boolean(status?.accountId);
-    return {
-      percent: hasAccount ? 55 : 40,
-      step: hasAccount ? 3 : 2,
-      dots: hasAccount ? 3 : 2,
-      lead: "Keep this tab open. Reading the account and its Workers.",
-      live: hasAccount ? "Listing Workers…" : "Reading the account…",
-      steps: [
-        done("Authorization approved", "Read-only grant saved."),
-        hasAccount ? done("Account selected", accountDetail(status)) : active("Account selected", "Reading the account on this grant."),
-        hasAccount ? active("Listing Workers", "Asking Cloudflare for script names.") : wait("Listing Workers", ""),
-        wait("Link", ""),
-      ],
-    };
-  }
-  return {
-    percent: opening ? 15 : 8,
-    step: 1,
-    dots: 1,
-    lead: "Keep this tab open. You are about to leave for Cloudflare.",
-    live: "Opening Cloudflare…",
-    steps: [
-      active("Opening Cloudflare", "Sending you to approve read access."),
-      wait("Account", ""),
-      wait("Workers", ""),
-      wait("Link", ""),
-    ],
-  };
-}
-
-function done(title: string, detail: string): Step {
-  return { title, detail, state: "done" };
-}
-
-function active(title: string, detail: string): Step {
-  return { title, detail, state: "active" };
-}
-
-function wait(title: string, detail: string): Step {
-  return { title, detail, state: "wait" };
 }
 
 function accountDetail(status: ConnectStatus | null): string {
   return accountLabel(status) || "Account id was not returned.";
-}
-
-function workerCount(workers: WorkerChoice[] | null): string {
-  if (!workers) return "Worker list not loaded.";
-  if (workers.length === 0) return "This account returned no Workers.";
-  const noun = workers.length === 1 ? "Worker" : "Workers";
-  return `Found ${workers.length} ${noun}.${workers.length === 50 ? " The list may be incomplete." : ""}`;
 }
 
 function selectCopy(mode: ConnectMode, project: string): { title: string; footer: string; cta: string; description: string } {
@@ -817,8 +944,9 @@ function badgeLabel(status: ConnectStatus): string {
   return "Connected";
 }
 
-function message(reason: unknown): string {
-  const code = reason instanceof Error ? reason.message : "connection_status_failed";
+/** Error codes from the connect, provisioner and runtime calls become the copy the screens show. */
+export function connectErrorMessage(reason: unknown): string {
+  const code = typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "connection_status_failed";
   return errors[code] ?? code;
 }
 

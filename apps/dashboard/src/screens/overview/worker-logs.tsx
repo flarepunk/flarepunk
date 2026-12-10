@@ -1,9 +1,9 @@
 import { MagnifyingGlassIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  connectLogin,
   connectWorkerLogs,
   connectWorkerLogsLiveUrl,
+  reconnectCloudflare,
   type WorkerLogEvent,
   type WorkerLogFact,
 } from "../../connect-api.ts";
@@ -12,11 +12,9 @@ import { Skeleton } from "./parts.tsx";
 type Mode = "all" | "errors" | "live";
 
 export function WorkerLogs({
-  cloudOrigin,
   script,
   logsEnabled = null,
 }: {
-  cloudOrigin: string;
   script: string;
   logsEnabled?: boolean | null;
 }) {
@@ -50,13 +48,13 @@ export function WorkerLogs({
       setStatus("ok");
       return;
     }
-    if (!cloudOrigin || !script) {
+    if (!script) {
       setStatus("unavailable");
       return;
     }
     const controller = new AbortController();
     setStatus("loading");
-    void connectWorkerLogs(cloudOrigin, script, { q: search, errors: errorsOnly, signal: controller.signal })
+    void connectWorkerLogs(script, { q: search, errors: errorsOnly, signal: controller.signal })
       .then((page) => {
         if (controller.signal.aborted) return;
         setStatus(page.status);
@@ -73,10 +71,10 @@ export function WorkerLogs({
         if (!controller.signal.aborted) setStatus("unavailable");
       });
     return () => controller.abort();
-  }, [cloudOrigin, script, search, errorsOnly, live]);
+  }, [script, search, errorsOnly, live]);
 
   useEffect(() => {
-    if (!live || !cloudOrigin || !script || logsEnabled === false) {
+    if (!live || !script || logsEnabled === false) {
       setLiveState("off");
       return;
     }
@@ -84,54 +82,65 @@ export function WorkerLogs({
     let closed = false;
     let ping: ReturnType<typeof setInterval> | undefined;
     setLiveState("connecting");
-    try {
-      socket = new WebSocket(connectWorkerLogsLiveUrl(cloudOrigin, script, { q: search }));
-    } catch {
-      setLiveState("error");
-      return;
-    }
-    socket.addEventListener("open", () => {
-      if (closed) return;
-      setLiveState("live");
-      ping = setInterval(() => {
-        if (socket?.readyState === WebSocket.OPEN) socket.send("ping");
-      }, 15_000);
-    });
-    socket.addEventListener("message", (event) => {
-      let parsed: { type?: string; status?: string; event?: WorkerLogEvent } | null = null;
+    // The URL may need a ticket first (runtime mode), so the socket opens after an await.
+    void (async () => {
+      let url: string;
       try {
-        parsed = JSON.parse(String(event.data)) as { type?: string; status?: string; event?: WorkerLogEvent };
+        url = await connectWorkerLogsLiveUrl(script, { q: search });
       } catch {
+        if (!closed) setLiveState("error");
         return;
       }
-      if (parsed?.type === "status") {
-        if (parsed.status === "live") setLiveState("live");
+      if (closed) return;
+      try {
+        socket = new WebSocket(url);
+      } catch {
+        setLiveState("error");
         return;
       }
-      const row = parsed?.event;
-      if (!row?.id || seen.current.has(row.id)) return;
-      seen.current.add(row.id);
-      setEvents((current) => [row, ...current]);
-    });
-    socket.addEventListener("close", () => {
-      if (!closed) setLiveState("error");
-    });
-    socket.addEventListener("error", () => {
-      if (!closed) setLiveState("error");
-    });
+      socket.addEventListener("open", () => {
+        if (closed) return;
+        setLiveState("live");
+        ping = setInterval(() => {
+          if (socket?.readyState === WebSocket.OPEN) socket.send("ping");
+        }, 15_000);
+      });
+      socket.addEventListener("message", (event) => {
+        let parsed: { type?: string; status?: string; event?: WorkerLogEvent } | null = null;
+        try {
+          parsed = JSON.parse(String(event.data)) as { type?: string; status?: string; event?: WorkerLogEvent };
+        } catch {
+          return;
+        }
+        if (parsed?.type === "status") {
+          if (parsed.status === "live") setLiveState("live");
+          return;
+        }
+        const row = parsed?.event;
+        if (!row?.id || seen.current.has(row.id)) return;
+        seen.current.add(row.id);
+        setEvents((current) => [row, ...current]);
+      });
+      socket.addEventListener("close", () => {
+        if (!closed) setLiveState("error");
+      });
+      socket.addEventListener("error", () => {
+        if (!closed) setLiveState("error");
+      });
+    })();
     return () => {
       closed = true;
       if (ping) clearInterval(ping);
       socket?.close();
       setLiveState("off");
     };
-  }, [live, cloudOrigin, script, search, logsEnabled]);
+  }, [live, script, search, logsEnabled]);
 
   const loadMore = useCallback(async () => {
-    if (live || !cloudOrigin || !script || !nextOffset || loadingMore || status !== "ok") return;
+    if (live || !script || !nextOffset || loadingMore || status !== "ok") return;
     setLoadingMore(true);
     try {
-      const page = await connectWorkerLogs(cloudOrigin, script, {
+      const page = await connectWorkerLogs(script, {
         q: search,
         errors: errorsOnly,
         from: range?.from,
@@ -150,7 +159,7 @@ export function WorkerLogs({
     } finally {
       setLoadingMore(false);
     }
-  }, [live, cloudOrigin, script, nextOffset, loadingMore, status, search, errorsOnly, range]);
+  }, [live, script, nextOffset, loadingMore, status, search, errorsOnly, range]);
 
   function onScroll() {
     const node = listRef.current;
@@ -189,9 +198,9 @@ export function WorkerLogs({
       </div>
       <div ref={listRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
         {logsEnabled === false ? <LogsDisabled /> : null}
-        {live && logsEnabled !== false ? <LivePane liveState={liveState} events={events} openId={openId} onOpen={setOpenId} cloudOrigin={cloudOrigin} /> : null}
+        {live && logsEnabled !== false ? <LivePane liveState={liveState} events={events} openId={openId} onOpen={setOpenId} /> : null}
         {!live && status === "loading" ? <LogsSkeleton rows={8} /> : null}
-        {!live && status === "reconnect" ? <Reconnect cloudOrigin={cloudOrigin} /> : null}
+        {!live && status === "reconnect" ? <Reconnect /> : null}
         {!live && status === "unavailable" ? <p className="py-6 text-center text-[13px] text-hyper-subtle">Couldn't load logs.</p> : null}
         {!live && status === "ok" && events.length === 0 && logsEnabled !== false ? (
           <p className="py-6 text-center text-[13px] text-hyper-subtle">
@@ -229,19 +238,17 @@ function LivePane({
   events,
   openId,
   onOpen,
-  cloudOrigin,
 }: {
   liveState: "off" | "connecting" | "live" | "error";
   events: WorkerLogEvent[];
   openId: string | null;
   onOpen: (id: string | null) => void;
-  cloudOrigin: string;
 }) {
   if (liveState === "error" && events.length === 0) {
     return (
       <div className="flex h-full min-h-[12rem] flex-col items-center justify-center gap-3">
         <p className="text-[13px] text-hyper-subtle">Couldn't start a live tail.</p>
-        <button type="button" className="fp-btn fp-btn-secondary h-[30px] px-3 text-[12px]" onClick={() => window.location.assign(connectLogin(cloudOrigin))}>
+        <button type="button" className="fp-btn fp-btn-secondary h-[30px] px-3 text-[12px]" onClick={() => reconnectCloudflare()}>
           Reconnect Cloudflare
         </button>
       </div>
@@ -296,11 +303,11 @@ function LogsDisabled() {
   );
 }
 
-function Reconnect({ cloudOrigin }: { cloudOrigin: string }) {
+function Reconnect() {
   return (
     <div className="flex flex-col items-start gap-2 py-6">
       <p className="text-[13px] text-hyper-subtle">Reconnect Cloudflare to read Workers Logs.</p>
-      <button type="button" className="fp-btn fp-btn-secondary h-[30px] px-3 text-[12px]" onClick={() => window.location.assign(connectLogin(cloudOrigin))}>
+      <button type="button" className="fp-btn fp-btn-secondary h-[30px] px-3 text-[12px]" onClick={() => reconnectCloudflare()}>
         Reconnect Cloudflare
       </button>
     </div>

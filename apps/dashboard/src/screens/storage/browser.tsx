@@ -4,7 +4,9 @@ import { Tabs } from "@cloudflare/kumo/components/tabs";
 import { Text } from "@cloudflare/kumo/components/text";
 import { ArrowUUpLeftIcon, CopyIcon, DownloadSimpleIcon, FileIcon, FilmStripIcon, FolderSimpleIcon, GearIcon, ImageIcon, LinkSimpleIcon, PlusIcon, SpeakerHighIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { connectR2Bucket, connectR2Objects, connectStorageBuckets, r2ObjectHref, type R2List, type R2ObjectRow, type StorageBucket } from "../../connect-api.ts";
+import { connectR2Bucket, connectR2Objects, connectStorageBuckets, type R2List, type R2ObjectRow, type StorageBucket } from "../../connect-api.ts";
+import { downloadMedia, r2ObjectMedia } from "../../authorized-media.ts";
+import { useAuthorizedObjectUrl } from "../../authorized-media.tsx";
 import { useNavigate } from "../../shell/link.tsx";
 import { Panel, Skeleton } from "../overview/parts.tsx";
 import { ErrorText } from "../page.tsx";
@@ -22,7 +24,7 @@ const AUDIO_CAP = 30_000_000;
 const VIDEO_CAP = 80_000_000;
 const TEXT_CAP = 32 * 1024;
 
-export function BucketBrowser({ cloudOrigin, name, search }: { cloudOrigin: string; name: string; search: string }) {
+export function BucketBrowser({ name, search }: { name: string; search: string }) {
   const params = new URLSearchParams(search);
   const prefix = params.get("prefix") ?? "";
   const jurisdiction = params.get("jurisdiction") ?? "";
@@ -33,15 +35,14 @@ export function BucketBrowser({ cloudOrigin, name, search }: { cloudOrigin: stri
   const [section, setSection] = useState<Section>("objects");
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     let cancelled = false;
     setLoading(true);
     setError("");
     setBucket(null);
     setScripts([]);
     void Promise.allSettled([
-      connectR2Bucket(cloudOrigin, name, jurisdiction),
-      connectStorageBuckets(cloudOrigin),
+      connectR2Bucket(name, jurisdiction),
+      connectStorageBuckets(),
     ]).then(([detail, catalog]) => {
       if (cancelled) return;
       if (catalog.status === "fulfilled" && !catalog.value.buckets.some((row) => row.name === name)) {
@@ -62,7 +63,7 @@ export function BucketBrowser({ cloudOrigin, name, search }: { cloudOrigin: stri
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, name, jurisdiction]);
+  }, [name, jurisdiction]);
 
   const unauthorized = error === "r2_unauthorized";
 
@@ -95,7 +96,7 @@ export function BucketBrowser({ cloudOrigin, name, search }: { cloudOrigin: stri
       />
 
       {section === "objects" ? (
-        <Objects cloudOrigin={cloudOrigin} name={name} prefix={prefix} jurisdiction={bucket?.jurisdiction || jurisdiction} publicHost={bucket?.publicHost ?? null} denied={unauthorized} hold={loading} blocked={error === "not_found"} />
+        <Objects name={name} prefix={prefix} jurisdiction={bucket?.jurisdiction || jurisdiction} publicHost={bucket?.publicHost ?? null} denied={unauthorized} hold={loading} blocked={error === "not_found"} />
       ) : null}
       {section === "metrics" ? <Metrics bucket={bucket} denied={unauthorized} /> : null}
       {section === "settings" ? <Settings name={name} bucket={bucket} scripts={scripts} loading={loading} denied={unauthorized} /> : null}
@@ -105,7 +106,6 @@ export function BucketBrowser({ cloudOrigin, name, search }: { cloudOrigin: stri
 }
 
 function Objects({
-  cloudOrigin,
   name,
   prefix,
   jurisdiction,
@@ -114,7 +114,6 @@ function Objects({
   hold,
   blocked,
 }: {
-  cloudOrigin: string;
   name: string;
   prefix: string;
   jurisdiction: string;
@@ -141,11 +140,11 @@ function Objects({
   }
 
   useEffect(() => {
-    if (!cloudOrigin || denied || hold || blocked) return;
+    if (denied || hold || blocked) return;
     let cancelled = false;
     setLoading(true);
     setError("");
-    void connectR2Objects(cloudOrigin, name, { prefix, cursor, jurisdiction })
+    void connectR2Objects(name, { prefix, cursor, jurisdiction })
       .then((result) => {
         if (cancelled) return;
         setPages((current) => cursor ? [...current, result] : [result]);
@@ -167,7 +166,7 @@ function Objects({
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, name, prefix, jurisdiction, cursor, denied, hold, blocked]);
+  }, [name, prefix, jurisdiction, cursor, denied, hold, blocked]);
 
   const folders = useMemo(() => unique(pages.flatMap((page) => page.folders)), [pages]);
   const objects = useMemo(() => {
@@ -311,7 +310,7 @@ function Objects({
         </div>
         <ErrorText>{pages.length > 0 ? notice(error) : ""}</ErrorText>
         </div>
-        <Preview cloudOrigin={cloudOrigin} bucket={name} jurisdiction={jurisdiction} object={selected} publicHost={publicHost} />
+        <Preview bucket={name} jurisdiction={jurisdiction} object={selected} publicHost={publicHost} />
       </div>
     </div>
   );
@@ -344,13 +343,11 @@ function PathBar({ name, prefix, onOpen }: { name: string; prefix: string; onOpe
 }
 
 function Preview({
-  cloudOrigin,
   bucket,
   jurisdiction,
   object,
   publicHost,
 }: {
-  cloudOrigin: string;
   bucket: string;
   jurisdiction: string;
   object: R2ObjectRow | null;
@@ -358,20 +355,17 @@ function Preview({
 }) {
   const [dimensions, setDimensions] = useState("");
   const [text, setText] = useState("");
-  const [imageReady, setImageReady] = useState(false);
-  const key = object?.key ?? "";
-  const [imageKey, setImageKey] = useState(key);
-  if (imageKey !== key) {
-    setImageKey(key);
-    setImageReady(false);
-  }
+  const [imageLoaded, setImageLoaded] = useState("");
   const previewText = Boolean(object && !object.ssec && isText(object) && (object.size ?? 0) <= TEXT_CAP);
+  // The object bytes: a blob URL fetched with the runtime's bearer, which an `<img>` cannot send itself.
+  const objectMedia = object ? r2ObjectMedia(bucket, object.key, false, jurisdiction) : null;
+  const { url } = useAuthorizedObjectUrl(objectMedia);
   useEffect(() => {
     setDimensions("");
     setText("");
-    if (!key || !previewText) return;
+    if (!url || !previewText) return;
     let cancelled = false;
-    void fetch(r2ObjectHref(cloudOrigin, bucket, key, false, jurisdiction), { credentials: "include" })
+    void fetch(url)
       .then(async (response) => {
         if (!response.ok) return "";
         const bytes = new Uint8Array(await response.arrayBuffer());
@@ -384,7 +378,7 @@ function Preview({
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, bucket, jurisdiction, key, previewText]);
+  }, [url, previewText]);
 
   if (!object) {
     return (
@@ -395,10 +389,10 @@ function Preview({
     );
   }
 
-  const href = r2ObjectHref(cloudOrigin, bucket, object.key, false, jurisdiction);
-  const download = r2ObjectHref(cloudOrigin, bucket, object.key, true, jurisdiction);
+  const download = r2ObjectMedia(bucket, object.key, true, jurisdiction);
   const published = publicHost ? `https://${publicHost}/${object.key.split("/").map(encodeURIComponent).join("/")}` : null;
   const kind = previewKind(object);
+  const imageShown = imageLoaded === url && url !== "";
 
   return (
     <Panel className="p-4">
@@ -414,22 +408,24 @@ function Preview({
         {object.ssec ? <Text variant="secondary" size="sm">This object uses a customer-supplied key. It cannot be previewed.</Text> : null}
         {!object.ssec && kind === "image" && (object.size ?? 0) <= IMAGE_CAP ? (
           <div className="relative flex h-48 w-full items-center justify-center overflow-hidden rounded-md bg-kumo-fill">
-            {imageReady ? null : <Skeleton className="absolute inset-0 h-full w-full" />}
-            <img
-              src={href}
-              alt=""
-              className={`max-h-48 w-full object-contain ${imageReady ? "" : "invisible"}`}
-              onLoad={(event) => {
-                setImageReady(true);
-                setDimensions(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`);
-              }}
-              onError={() => setImageReady(true)}
-            />
+            {imageShown ? null : <Skeleton className="absolute inset-0 h-full w-full" />}
+            {url ? (
+              <img
+                src={url}
+                alt=""
+                className={`max-h-48 w-full object-contain ${imageShown ? "" : "invisible"}`}
+                onLoad={(event) => {
+                  setImageLoaded(url);
+                  setDimensions(`${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`);
+                }}
+                onError={() => setImageLoaded(url)}
+              />
+            ) : null}
           </div>
         ) : null}
         {!object.ssec && kind === "image" && (object.size ?? 0) > IMAGE_CAP ? <Text variant="secondary" size="sm">Image is too large to preview here.</Text> : null}
-        {!object.ssec && kind === "audio" && (object.size ?? 0) <= AUDIO_CAP ? <audio controls preload="metadata" src={href} className="w-full" /> : null}
-        {!object.ssec && kind === "video" && (object.size ?? 0) <= VIDEO_CAP ? <video controls preload="metadata" src={href} className="max-h-48 w-full rounded-md bg-black" /> : null}
+        {!object.ssec && kind === "audio" && (object.size ?? 0) <= AUDIO_CAP && url ? <audio controls preload="metadata" src={url} className="w-full" /> : null}
+        {!object.ssec && kind === "video" && (object.size ?? 0) <= VIDEO_CAP && url ? <video controls preload="metadata" src={url} className="max-h-48 w-full rounded-md bg-black" /> : null}
         {!object.ssec && (kind === "audio" || kind === "video") && (object.size ?? 0) > (kind === "audio" ? AUDIO_CAP : VIDEO_CAP) ? (
           <Text variant="secondary" size="sm">File is too large to preview here. Download it instead.</Text>
         ) : null}
@@ -447,9 +443,16 @@ function Preview({
           ]}
         />
         <div className="flex flex-wrap gap-2">
-          <a href={download} className="inline-flex items-center gap-1 rounded-md border border-kumo-line px-2 py-1 text-xs text-kumo-default">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-md border border-kumo-line px-2 py-1 text-xs text-kumo-default"
+            onClick={() => {
+              // The runtime needs the bearer, which only a fetch can send, so the bytes become a blob URL first.
+              void downloadMedia(download, object.key.split("/").pop() ?? "").catch(() => {});
+            }}
+          >
             <DownloadSimpleIcon size={13} /> Download
-          </a>
+          </button>
           <button type="button" className="inline-flex items-center gap-1 rounded-md border border-kumo-line px-2 py-1 text-xs text-kumo-default" disabled={!published} onClick={() => published && void navigator.clipboard.writeText(published)}>
             <LinkSimpleIcon size={13} /> Copy URL
           </button>

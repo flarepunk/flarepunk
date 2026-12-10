@@ -31,7 +31,7 @@ const CHIP: Record<RunTone, string> = {
   info: "bg-hyper-info/10 text-hyper-info",
 };
 
-export function BrowserPane({ resource, workers, cloudOrigin, accountId, tab = "overview" }: ServicePaneProps) {
+export function BrowserPane({ resource, workers, accountId, tab = "overview" }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
   const worker = workers.map((item) => item.script).join(", ") || null;
   const [range, setRange] = useState<BrowserRange>("24h");
@@ -50,14 +50,13 @@ export function BrowserPane({ resource, workers, cloudOrigin, accountId, tab = "
           fallbackName={resource.name}
           accountId={accountId ?? ""}
           worker={worker}
-          cloudOrigin={cloudOrigin}
           range={range}
           onRange={setRange}
         />
       </div>
       {runsVisited ? (
         <div className={tab === "runs" ? "h-full" : "hidden"}>
-          <RunsTab key={resourceId} resourceId={resourceId} cloudOrigin={cloudOrigin} range={range} onRange={setRange} />
+          <RunsTab key={resourceId} resourceId={resourceId} range={range} onRange={setRange} />
         </div>
       ) : null}
     </div>
@@ -69,7 +68,6 @@ function OverviewTab({
   fallbackName,
   accountId,
   worker,
-  cloudOrigin,
   range,
   onRange,
 }: {
@@ -77,19 +75,18 @@ function OverviewTab({
   fallbackName: string;
   accountId: string;
   worker: string | null;
-  cloudOrigin: string;
   range: BrowserRange;
   onRange: (range: BrowserRange) => void;
 }) {
   const [data, setData] = useState<BrowserOverview | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const hasData = useRef(false);
   hasData.current = data != null;
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setData(null);
       setStatus("ready");
       return;
@@ -97,7 +94,7 @@ function OverviewTab({
     const controller = new AbortController();
     if (!hasData.current) setStatus("loading");
     setNotice("");
-    void connectBrowserOverview(cloudOrigin, resourceId, range, controller.signal)
+    void connectBrowserOverview(resourceId, range, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setData(row);
@@ -114,7 +111,7 @@ function OverviewTab({
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, range, tick]);
+  }, [resourceId, range, tick]);
 
   const loading = status === "loading" && !data;
   const banner = notice || (data?.error ? errorCopy(data.error) : "");
@@ -268,17 +265,15 @@ function CapBlock({ label, free, paid }: { label: string; free: string; paid: st
 
 function RunsTab({
   resourceId,
-  cloudOrigin,
   range,
   onRange,
 }: {
   resourceId: string;
-  cloudOrigin: string;
   range: BrowserRange;
   onRange: (range: BrowserRange) => void;
 }) {
   const [data, setData] = useState<BrowserRuns | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -286,7 +281,7 @@ function RunsTab({
   hasData.current = data != null;
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setData(null);
       setStatus("ready");
       return;
@@ -294,7 +289,7 @@ function RunsTab({
     const controller = new AbortController();
     if (!hasData.current) setStatus("loading");
     setNotice("");
-    void connectBrowserRuns(cloudOrigin, resourceId, range, controller.signal)
+    void connectBrowserRuns(resourceId, range, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setData(row);
@@ -311,7 +306,7 @@ function RunsTab({
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, range, tick]);
+  }, [resourceId, range, tick]);
 
   const loading = status === "loading" && !data;
   const runs = data?.runs ?? [];

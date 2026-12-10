@@ -1,8 +1,14 @@
 import { CaretDownIcon, CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { registerFormStash, takeStashedForm } from "../../form-stash.ts";
 
 export type RecordColumn = { key: string; label: string; width: number };
 export type RecordRow = { id: string; cells: Record<string, string>; editable: boolean; title?: string };
+
+/** The form-stash id of one sheet's unsaved cell edits (form-stash.ts restores them after an update reload). */
+function sheetStashId(title: string): string {
+  return `record:${title}`;
+}
 
 const controlClass = "h-[34px] bg-hyper-canvas px-2.5 text-[13px] text-hyper-ink outline outline-1 -outline-offset-[0.5px] outline-hyper-ring focus:outline-hyper-primary";
 
@@ -51,7 +57,11 @@ export function RecordSheet({
   onDelete?: (ids: string[]) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(search?.value ?? "");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // Cell edits the user had typed when an update reloaded the page. `undefined` is "not read yet": React may invoke
+  // the initializer twice (StrictMode), and the stash is taken exactly once per page load.
+  const restored = useRef<Record<string, string> | null | undefined>(undefined);
+  if (restored.current === undefined) restored.current = takeStashedForm(sheetStashId(title));
+  const [drafts, setDrafts] = useState<Record<string, string>>(restored.current ?? {});
   const [editing, setEditing] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteArmed, setDeleteArmed] = useState(false);
@@ -63,6 +73,11 @@ export function RecordSheet({
   useEffect(() => {
     setDraft(search?.value ?? "");
   }, [search?.value]);
+
+  useEffect(() => {
+    if (!editableKey || !onCommit) return;
+    return registerFormStash(sheetStashId(title), () => Object.entries(drafts).map(([name, value]) => ({ name, value })));
+  }, [drafts, editableKey, onCommit, title]);
 
   const pending = Object.entries(drafts);
 

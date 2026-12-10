@@ -12,11 +12,11 @@ import { IdRow, NameRow, SectionHead, Skeleton, type ServicePaneProps } from "./
 import { cloudflareDashUrl } from "../dash-url.ts";
 
 
-export function ImagesPane({ resource, cloudOrigin, accountId, preview, productionTarget }: ServicePaneProps) {
+export function ImagesPane({ resource, accountId, preview, productionTarget }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
   const [health, setHealth] = useState<ImagesHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [flexible, setFlexible] = useState<boolean | null>(null);
@@ -28,11 +28,11 @@ export function ImagesPane({ resource, cloudOrigin, accountId, preview, producti
     setHealth(null);
     setFlexible(null);
     setNotice("");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -40,7 +40,7 @@ export function ImagesPane({ resource, cloudOrigin, accountId, preview, producti
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectImagesHealth(cloudOrigin, resourceId, controller.signal)
+    void connectImagesHealth(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -58,7 +58,7 @@ export function ImagesPane({ resource, cloudOrigin, accountId, preview, producti
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;
@@ -71,7 +71,7 @@ export function ImagesPane({ resource, cloudOrigin, accountId, preview, producti
     setNotice("");
     setFlexible(enabled);
     try {
-      const result = await connectImagesFlexible(cloudOrigin, resourceId, enabled);
+      const result = await connectImagesFlexible(resourceId, enabled);
       setFlexible(result.flexibleVariants);
     } catch (reason: unknown) {
       setFlexible(previous);

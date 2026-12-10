@@ -1,4 +1,4 @@
-import { origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type KvHealth = {
   name: string;
@@ -15,15 +15,6 @@ export type KvHealth = {
   readHit24h: { rate: number | null; bars: number[]; prior: number | null; latencyMs: number | null } | null;
 };
 
-export async function connectKvHealth(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<KvHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/kv`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as KvHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectKvHealth(id: string, signal?: AbortSignal): Promise<KvHealth> {
+  return connectPost<KvHealth>("/connect/services/kv", { action: "health", id }, signal);
 }

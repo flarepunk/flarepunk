@@ -13,10 +13,10 @@ const CHART_SKELETON = [42, 38, 33, 28, 26, 24, 27, 34, 46, 58, 68, 72, 78, 74, 
 
 type StorageScope = "ns" | "account";
 
-export function KvPane({ resource, cloudOrigin, preview, productionTarget }: ServicePaneProps) {
+export function KvPane({ resource, preview, productionTarget }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
   const [health, setHealth] = useState<KvHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [storage, setStorage] = useState<StorageScope>("ns");
@@ -27,11 +27,11 @@ export function KvPane({ resource, cloudOrigin, preview, productionTarget }: Ser
     setHealth(null);
     setNotice("");
     setStorage("ns");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -39,7 +39,7 @@ export function KvPane({ resource, cloudOrigin, preview, productionTarget }: Ser
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectKvHealth(cloudOrigin, resourceId, controller.signal)
+    void connectKvHealth(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -56,7 +56,7 @@ export function KvPane({ resource, cloudOrigin, preview, productionTarget }: Ser
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;

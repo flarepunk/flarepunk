@@ -3,7 +3,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Text } from "@cloudflare/kumo/components/text";
 import { CloudIcon, FileZipIcon, FolderPlusIcon, GithubLogoIcon, GitBranchIcon } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
-import { connectLogin, connectRepoImport, connectRepoLink } from "../../connect-api.ts";
+import { connectRepoImport, connectRepoLink, reconnectCloudflare } from "../../connect-api.ts";
 import { GithubStep } from "./github-step.tsx";
 import { githubRepoMatching } from "./github-step.ts";
 import { initials } from "../../shell/mark.tsx";
@@ -14,12 +14,10 @@ import { artifactsConfirm, confirmationRequiredNotice } from "../overview/artifa
 type Source = "github" | "zip" | "empty";
 
 export function ConnectRepo({
-  cloudOrigin,
   scriptName,
   candidates,
   onLinked,
 }: {
-  cloudOrigin: string;
   scriptName: string;
   candidates: RepoCandidate[];
   onLinked: (repo: RepoLink) => void;
@@ -41,10 +39,10 @@ export function ConnectRepo({
           setGithubStep(true);
           return;
         }
-        onLinked(await connectRepoLink(cloudOrigin, match));
+        onLinked(await connectRepoLink(match));
         return;
       }
-      onLinked(await connectRepoImport(cloudOrigin, { source: "empty", repoName: scriptName, confirm: true }));
+      onLinked(await connectRepoImport({ source: "empty", repoName: scriptName, confirm: true }));
     } catch (error) {
       const code = error instanceof Error ? error.message : "request_failed";
       setNotice(notices[code] ?? "Could not connect that repository.");
@@ -82,7 +80,7 @@ export function ConnectRepo({
         <div className="h-px bg-kumo-line" />
         {githubStep ? (
           <div className="flex flex-col gap-2.5 px-8 py-6">
-            <GithubStep cloudOrigin={cloudOrigin} candidates={candidates} onLinked={onLinked} onCancel={() => setGithubStep(false)} />
+            <GithubStep candidates={candidates} onLinked={onLinked} onCancel={() => setGithubStep(false)} />
           </div>
         ) : (
           <>
@@ -119,7 +117,7 @@ export function ConnectRepo({
             <div className="flex flex-col gap-2">
               <Text variant="error">{notice}</Text>
               {notice === notices.reconnect ? (
-                <Button variant="secondary" onClick={() => window.location.assign(connectLogin(cloudOrigin))}>
+                <Button variant="secondary" onClick={() => reconnectCloudflare()}>
                   Reconnect Cloudflare
                 </Button>
               ) : null}

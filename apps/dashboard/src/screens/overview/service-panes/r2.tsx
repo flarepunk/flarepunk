@@ -12,11 +12,11 @@ const CHART_SKELETON = [42, 38, 33, 28, 26, 24, 27, 34, 46, 58, 68, 72, 78, 74, 
 
 type Modal = { kind: "enable" } | { kind: "disable" };
 
-export function R2Pane({ resource, cloudOrigin, preview, productionTarget }: ServicePaneProps) {
+export function R2Pane({ resource, preview, productionTarget }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
   const [health, setHealth] = useState<R2Health | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [publicOn, setPublicOn] = useState<boolean | null>(null);
@@ -33,11 +33,11 @@ export function R2Pane({ resource, cloudOrigin, preview, productionTarget }: Ser
     setPublicHost(null);
     setNotice("");
     setModal(null);
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -45,7 +45,7 @@ export function R2Pane({ resource, cloudOrigin, preview, productionTarget }: Ser
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectR2Health(cloudOrigin, resourceId, controller.signal)
+    void connectR2Health(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -64,7 +64,7 @@ export function R2Pane({ resource, cloudOrigin, preview, productionTarget }: Ser
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;
@@ -79,7 +79,7 @@ export function R2Pane({ resource, cloudOrigin, preview, productionTarget }: Ser
     setNotice("");
     setPublicOn(next);
     try {
-      const result = await connectR2Managed(cloudOrigin, resourceId, next);
+      const result = await connectR2Managed(resourceId, next);
       setPublicOn(result.enabled);
       setPublicHost(result.domain);
       setModal(null);

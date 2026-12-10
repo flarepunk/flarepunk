@@ -117,12 +117,12 @@ const METRIC_BAR: Record<MetricKey, string> = {
 // One bucket per hour (24h), six hours (7d) and day (30d) — matches the API contract.
 const EXPECTED_BUCKETS: Record<WorkflowRange, number> = { "24h": 24, "7d": 28, "30d": 30 };
 
-export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget, onRefresh, onHeader }: ServicePaneProps) {
+export function WorkflowPane({ resource, preview, productionTarget, onRefresh, onHeader }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
 
   const [health, setHealth] = useState<WorkflowHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [noticeError, setNoticeError] = useState(false);
   const [tick, setTick] = useState(0);
@@ -158,7 +158,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setModal(null);
     setModalNotice("");
     setBusy(false);
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
+    setStatus(resourceId ? "loading" : "ready");
     setFilter("all");
     setPage(null);
     setPageBusy(false);
@@ -173,17 +173,17 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setExpanded(null);
     setDetails(new Map());
     setSettingsOverlay(null);
-  }, [cloudOrigin, resourceId]);
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
     }
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
-    void connectWorkflowHealth(cloudOrigin, resourceId, "24h", controller.signal)
+    void connectWorkflowHealth(resourceId, "24h", controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -201,7 +201,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   // Health is only known after the fetch, so the shell's chip is pushed from here.
   const header = useMemo(() => {
@@ -243,13 +243,13 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
 
   function loadPage(next: Filter) {
     setPageError(false);
-    if (next === "all" || !cloudOrigin || !resourceId) {
+    if (next === "all" || !resourceId) {
       setPage(null);
       return;
     }
     const request = ++pageRequest.current;
     setPageBusy(true);
-    void connectWorkflowInstances(cloudOrigin, resourceId, { status: next })
+    void connectWorkflowInstances(resourceId, { status: next })
       .then((row) => {
         if (pageRequest.current === request) setPage(row);
       })
@@ -266,11 +266,11 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
   // Cursor pagination: append the next page to whatever is on screen.
   function loadMore() {
     const cursor = page?.cursor ?? health?.cursor ?? null;
-    if (!cursor || moreBusy || !cloudOrigin || !resourceId) return;
+    if (!cursor || moreBusy || !resourceId) return;
     const current = page?.instances ?? health?.instances ?? [];
     setMoreBusy(true);
     setPageError(false);
-    void connectWorkflowInstances(cloudOrigin, resourceId, { status: filter, cursor })
+    void connectWorkflowInstances(resourceId, { status: filter, cursor })
       .then((next) => setPage({ instances: [...current, ...next.instances], cursor: next.cursor, truncated: next.truncated }))
       .catch(() => setPageError(true))
       .finally(() => setMoreBusy(false));
@@ -287,10 +287,10 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
   }
 
   function loadMetrics(next: WorkflowRange) {
-    if (!cloudOrigin || !resourceId) return;
+    if (!resourceId) return;
     setMetricsBusy(true);
     setMetricsError(false);
-    void connectWorkflowMetrics(cloudOrigin, resourceId, next)
+    void connectWorkflowMetrics(resourceId, next)
       .then((row) => setMetrics(row))
       .catch(() => setMetricsError(true))
       .finally(() => setMetricsBusy(false));
@@ -310,11 +310,11 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
 
   function loadDetail(id: string) {
     setExpanded((current) => (current?.id === id ? { id, state: "loading" } : current));
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setExpanded((current) => (current?.id === id ? { id, state: "error" } : current));
       return;
     }
-    void connectWorkflowInstance(cloudOrigin, resourceId, id)
+    void connectWorkflowInstance(resourceId, id)
       .then((detail) => {
         setDetails((current) => new Map(current).set(id, detail));
         setExpanded((current) => (current?.id === id ? { id, state: "ready" } : current));
@@ -336,8 +336,8 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
   }
 
   function refreshDetail(id: string) {
-    if (!cloudOrigin || !resourceId) return;
-    void connectWorkflowInstance(cloudOrigin, resourceId, id)
+    if (!resourceId) return;
+    void connectWorkflowInstance(resourceId, id)
       .then((detail) => {
         setDetails((current) => new Map(current).set(id, detail));
         setExpanded((current) => (current?.id === id && current.state !== "ready" ? { id, state: "ready" } : current));
@@ -360,7 +360,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setNotice("");
     setNoticeError(false);
     try {
-      await connectWorkflowRetry(cloudOrigin, resourceId, row.id, from);
+      await connectWorkflowRetry(resourceId, row.id, from);
       afterWrite(`Instance ${shortId(row.id)} restarted.`);
       refreshDetail(row.id);
     } catch (reason: unknown) {
@@ -377,7 +377,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setNotice("");
     setNoticeError(false);
     try {
-      await connectWorkflowStatus(cloudOrigin, resourceId, row.id, "pause");
+      await connectWorkflowStatus(resourceId, row.id, "pause");
       afterWrite(`Instance ${shortId(row.id)} paused.`);
       refreshDetail(row.id);
     } catch (reason: unknown) {
@@ -394,7 +394,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setNotice("");
     setNoticeError(false);
     try {
-      await connectWorkflowStatus(cloudOrigin, resourceId, row.id, "resume");
+      await connectWorkflowStatus(resourceId, row.id, "resume");
       afterWrite(`Instance ${shortId(row.id)} resumed.`);
       refreshDetail(row.id);
     } catch (reason: unknown) {
@@ -410,7 +410,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setBusy(true);
     setModalNotice("");
     try {
-      await connectWorkflowStatus(cloudOrigin, resourceId, row.id, "terminate", rollback);
+      await connectWorkflowStatus(resourceId, row.id, "terminate", rollback);
       setModal(null);
       afterWrite(`Instance ${shortId(row.id)} terminated.`);
       refreshDetail(row.id);
@@ -426,7 +426,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setBusy(true);
     setModalNotice("");
     try {
-      await connectWorkflowDeleteInstance(cloudOrigin, resourceId, row.id);
+      await connectWorkflowDeleteInstance(resourceId, row.id);
       setModal(null);
       setDetails((current) => {
         const next = new Map(current);
@@ -447,7 +447,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setBusy(true);
     setModalNotice("");
     try {
-      const result = await connectWorkflowTrigger(cloudOrigin, resourceId, params, instanceId);
+      const result = await connectWorkflowTrigger(resourceId, params, instanceId);
       setModal(null);
       afterWrite(result.id ? `Instance ${shortId(result.id)} started.` : "New instance started.");
     } catch (reason: unknown) {
@@ -462,7 +462,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
     setBusy(true);
     setModalNotice("");
     try {
-      const result = await connectWorkflowSettings(cloudOrigin, resourceId, patch);
+      const result = await connectWorkflowSettings(resourceId, patch);
       setSettingsOverlay(result);
       setModal(null);
       afterWrite("Settings saved.");
@@ -481,7 +481,7 @@ export function WorkflowPane({ resource, cloudOrigin, preview, productionTarget,
         loading={loading}
         filter={filter}
         retentionMs={retention?.successMs ?? null}
-        filterDisabled={!cloudOrigin || !resourceId}
+        filterDisabled={!resourceId}
         onToggleFilter={toggleFilter}
       />
       <InstancesColumn

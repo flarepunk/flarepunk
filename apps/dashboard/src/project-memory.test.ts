@@ -1,4 +1,4 @@
-import { cloudProjectOptions, emptyMemory, iconSrc, isWorkerMissing, memoryFromSession, rememberIcon, resumeTarget, workerFor } from "./project-memory.ts";
+import { cloudProjectOptions, emptyMemory, isWorkerMissing, memoryFromSession, rememberIcon, resumeTarget, workerFor } from "./project-memory.ts";
 
 function assertEqual<T>(actual: T, expected: T, message: string) {
   if (actual !== expected) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
@@ -83,9 +83,6 @@ assertDeepEqual(
 assertEqual(isWorkerMissing(new Error("worker_not_found")), true, "worker_not_found is missing");
 assertEqual(isWorkerMissing(new Error("worker_select_failed")), false, "other errors are not missing");
 assertEqual(isWorkerMissing("worker_not_found"), false, "non-errors are not missing");
-assertEqual(iconSrc("http://localhost:5173/", "web"), "http://localhost:5173/connect/v1/icon?script=web", "icon src");
-assertEqual(iconSrc("", "web"), undefined, "no origin");
-
 const next = rememberIcon({ id: "p1", workers: {}, icons: {} }, "p1", "web");
 assertDeepEqual(next.icons, { p1: "web" }, "stores icon script");
 assertEqual(rememberIcon(next, "p1", "web"), next, "noop when unchanged");

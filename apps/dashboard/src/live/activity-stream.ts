@@ -22,6 +22,8 @@ export type StreamDocument = {
 export type StreamOptions = {
   /** Throws an error with `status === 401` when the session is gone; any other error backs off. */
   fetchPage: (since: number, signal: AbortSignal) => Promise<ActivityPage>;
+  /** Fixed cadence while visible, with no idle slow-down. Defaults to the adaptive visible/idle rule. */
+  visibleMs?: number;
   setTimeout: (callback: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
   now: () => number;
@@ -31,16 +33,23 @@ export type StreamOptions = {
 
 export type StreamListener = (batch: StreamBatch) => void;
 
-/** The interface 5B's socket transport will also satisfy. */
+/** The interface the live context drives: the poller, and anything else that emits the same batches. */
 export type ActivityFeed = {
   start(): void;
   stop(): void;
   /** One request after a 401. Does nothing unless the status is `stopped-unauthorized`. */
   retry(): void;
+  /** The session just became usable: `retry()` when stopped, otherwise nothing (polling is already running). */
+  kick(): void;
   subscribe(listener: StreamListener): () => void;
   readonly since: number;
   readonly status: StreamStatus;
 };
+
+/** True only when `linked` turns true: that is when a feed stopped by a 401 can now succeed. */
+export function shouldKick(previous: boolean | undefined, next: boolean | undefined): boolean {
+  return next === true && previous !== true;
+}
 
 export const VISIBLE_MS = 10_000;
 export const IDLE_MS = 30_000;
@@ -103,6 +112,10 @@ export class ActivityStream implements ActivityFeed {
     void this.#poll();
   }
 
+  kick(): void {
+    this.retry();
+  }
+
   stop(): void {
     if (this.#status === "running") this.#status = "stopped";
     this.#halt();
@@ -143,9 +156,7 @@ export class ActivityStream implements ActivityFeed {
         ? BACKOFF_MS[Math.min(this.#failures, BACKOFF_MS.length) - 1]!
         : this.#hidden()
           ? HIDDEN_MS
-          : this.#options.now() - this.#lastEventAt >= IDLE_AFTER_MS
-            ? IDLE_MS
-            : VISIBLE_MS;
+          : (this.#options.visibleMs ?? (this.#options.now() - this.#lastEventAt >= IDLE_AFTER_MS ? IDLE_MS : VISIBLE_MS));
     return base * (1 + (this.#options.random() * 2 - 1) * JITTER);
   }
 

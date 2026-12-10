@@ -2,6 +2,8 @@ import type { Branch, RepoCandidate, RepoLatestCommit, RepoLink, RepoReadme, Rep
 import type { Health, Kind, OverviewModel, Route, Worker, WorkerSettings, ZeroTrust, ZoneRules } from "./screens/overview/model.ts";
 import { isFreeTierEligible } from "./screens/overview/free-tier.ts";
 import type { ActivityPage, CloudProject } from "./live/types.ts";
+import { cloudFetch, connectFetch, runtimeFetch, runtimeOrigin } from "./service-apis/transport.ts";
+import { setRuntimeSession } from "./runtime-session.ts";
 
 export type ConnectStatus = {
   status: "disconnected" | "connected" | "pending";
@@ -129,12 +131,16 @@ const catalog: Record<string, { kind: Kind; noun: string }> = {
   vpc_network: { kind: "vpc", noun: "VPC network" },
 };
 
-export function connectLogin(cloudOrigin: string): string {
-  return `${origin(cloudOrigin)}/cloud/v1/connect/login`;
+/**
+ * Where a "Reconnect Cloudflare" link points the current tab: the dashboard's own sign-in, which runs the PKCE sign-in
+ * and lands back here through /callback. It is the only sign-in there is.
+ */
+export function reconnectCloudflare(): void {
+  window.location.assign("/connect");
 }
 
-export async function connectStatus(cloudOrigin: string, signal?: AbortSignal): Promise<ConnectStatus> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/status`, { credentials: "include", signal });
+export async function connectStatus(signal?: AbortSignal): Promise<ConnectStatus> {
+  const response = await connectFetch("/connect/status", { signal });
   const data = (await response.json().catch(() => ({}))) as ConnectStatus & { error?: string };
   if (!response.ok) throw new Error(data.error || "connection_status_failed");
   return {
@@ -151,6 +157,25 @@ export async function connectStatus(cloudOrigin: string, signal?: AbortSignal): 
 }
 
 export type OrgSummary = OrgRef & { personal: boolean; active: boolean };
+
+/**
+ * The Time Travel bookmark the runtime took before its last database upgrade (settings `last_premigration_bookmark`).
+ * Null when this installation has not upgraded yet. Shown in Settings so the user can quote it to support.
+ */
+export type SettingsBackup = { bookmark: string; at: string; fromSchema: number };
+
+export async function connectSettingsBackup(signal?: AbortSignal): Promise<SettingsBackup | null> {
+  const response = await connectFetch("/connect/settings/backup", { signal });
+  const data = (await response.json().catch(() => ({}))) as { bookmark?: unknown; at?: unknown; fromSchema?: unknown; error?: string };
+  if (!response.ok) throw new Error(data.error || "backup_failed");
+  if (typeof data.bookmark !== "string" || !data.bookmark) return null;
+  return {
+    bookmark: data.bookmark,
+    at: typeof data.at === "string" ? data.at : "",
+    fromSchema: typeof data.fromSchema === "number" ? data.fromSchema : 0,
+  };
+}
+
 export type OrgMember = { account_id: string; email: string; role: "owner" | "member"; joined_at: number | string };
 export type OrgInvite = { id: string; email: string; created_at: number | string; expires_at: number | string };
 export type OrgMembers = { members: OrgMember[]; invites?: OrgInvite[] };
@@ -167,43 +192,42 @@ export class InviteAcceptError extends Error {
   }
 }
 
-export async function connectOrgs(cloudOrigin: string, signal?: AbortSignal): Promise<OrgSummary[]> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/orgs`, { credentials: "include", signal });
+export async function connectOrgs(signal?: AbortSignal): Promise<OrgSummary[]> {
+  const response = await connectFetch("/connect/orgs", { signal });
   const data = (await response.json().catch(() => ({}))) as OrgSummary[] | { error?: string };
   if (!response.ok || !Array.isArray(data)) throw new Error((!Array.isArray(data) && data.error) || "orgs_failed");
   return data;
 }
 
-export async function connectSetActiveOrg(cloudOrigin: string, orgId: string): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/orgs/active", { org_id: orgId });
+export async function connectSetActiveOrg(orgId: string): Promise<void> {
+  await postJson("/connect/orgs/active", { org_id: orgId });
 }
 
-export async function connectOrgMembers(cloudOrigin: string, signal?: AbortSignal): Promise<OrgMembers> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/org/members`, { credentials: "include", signal });
+export async function connectOrgMembers(signal?: AbortSignal): Promise<OrgMembers> {
+  const response = await connectFetch("/connect/org/members", { signal });
   const data = (await response.json().catch(() => ({}))) as Partial<OrgMembers> & { error?: string };
   if (!response.ok) throw new Error(data.error || "members_failed");
   return { members: data.members ?? [], invites: data.invites };
 }
 
-export async function connectInviteCreate(cloudOrigin: string, email: string): Promise<InviteCreated> {
-  return postJson<InviteCreated>(cloudOrigin, "/cloud/v1/connect/org/invites", { email });
+export async function connectInviteCreate(email: string): Promise<InviteCreated> {
+  return postJson<InviteCreated>("/connect/org/invites", { email });
 }
 
-export async function connectInviteRevoke(cloudOrigin: string, id: string): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/org/invites/revoke", { id });
+export async function connectInviteRevoke(id: string): Promise<void> {
+  await postJson("/connect/org/invites/revoke", { id });
 }
 
-export async function connectInvitePeek(cloudOrigin: string, token: string, signal?: AbortSignal): Promise<InvitePeek> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/invites/peek?t=${encodeURIComponent(token)}`, { credentials: "include", signal });
+export async function connectInvitePeek(token: string, signal?: AbortSignal): Promise<InvitePeek> {
+  const response = await connectFetch(`/connect/invites/peek?t=${encodeURIComponent(token)}`, { signal });
   const data = (await response.json().catch(() => ({}))) as Partial<InvitePeek> & { error?: string };
   if (!response.ok || typeof data.org_name !== "string") throw new Error(data.error || "invite_invalid");
   return { org_name: data.org_name, email_masked: data.email_masked ?? "" };
 }
 
-export async function connectInviteAccept(cloudOrigin: string, token: string): Promise<{ org_id: string; org_name: string }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/invites/accept`, {
+export async function connectInviteAccept(token: string): Promise<{ org_id: string; org_name: string }> {
+  const response = await connectFetch("/connect/invites/accept", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token }),
   });
@@ -212,31 +236,31 @@ export async function connectInviteAccept(cloudOrigin: string, token: string): P
   return { org_id: data.org_id, org_name: data.org_name ?? "" };
 }
 
-export async function connectMemberRemove(cloudOrigin: string, accountId: string): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/org/members/remove", { account_id: accountId });
+export async function connectMemberRemove(accountId: string): Promise<void> {
+  await postJson("/connect/org/members/remove", { account_id: accountId });
 }
 
-export async function connectOrgLeave(cloudOrigin: string): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/org/leave", {});
+export async function connectOrgLeave(): Promise<void> {
+  await postJson("/connect/org/leave", {});
 }
 
-export async function connectOrgRename(cloudOrigin: string, name: string): Promise<string> {
-  const data = await postJson<{ name?: string }>(cloudOrigin, "/cloud/v1/connect/org/rename", { name });
+export async function connectOrgRename(name: string): Promise<string> {
+  const data = await postJson<{ name?: string }>("/connect/org/rename", { name });
   return data.name ?? name;
 }
 
 export type WorkerCatalog = { workers: WorkerChoice[]; subdomain: string | null };
 
-export async function connectWorkerCatalog(cloudOrigin: string, signal?: AbortSignal): Promise<WorkerCatalog> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/workers`, { credentials: "include", signal });
+export async function connectWorkerCatalog(signal?: AbortSignal): Promise<WorkerCatalog> {
+  const response = await connectFetch("/connect/workers", { signal });
   const data = (await response.json().catch(() => ({}))) as { workers?: WorkerChoice[]; subdomain?: string | null; error?: string };
   if (!response.ok) throw new Error(data.error || "worker_list_failed");
   const subdomain = typeof data.subdomain === "string" && data.subdomain.trim() ? data.subdomain.trim() : null;
   return { workers: data.workers ?? [], subdomain };
 }
 
-export async function connectWorkers(cloudOrigin: string, signal?: AbortSignal): Promise<WorkerChoice[]> {
-  return (await connectWorkerCatalog(cloudOrigin, signal)).workers;
+export async function connectWorkers(signal?: AbortSignal): Promise<WorkerChoice[]> {
+  return (await connectWorkerCatalog(signal)).workers;
 }
 
 export type ServiceId =
@@ -272,14 +296,12 @@ export type CreateServiceInput = {
 };
 
 export async function connectServiceCheck(
-  cloudOrigin: string,
   type: ServiceId,
   name: string,
   signal?: AbortSignal,
 ): Promise<{ available: boolean }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/check`, {
+  const response = await connectFetch("/connect/services/check", {
     method: "POST",
-    credentials: "include",
     signal,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ type, name }),
@@ -289,10 +311,9 @@ export async function connectServiceCheck(
   return { available: data.available === true };
 }
 
-export async function connectCreateService(cloudOrigin: string, input: CreateServiceInput): Promise<{ binding: string; resourceId: string }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services`, {
+export async function connectCreateService(input: CreateServiceInput): Promise<{ binding: string; resourceId: string }> {
+  const response = await connectFetch("/connect/services", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       type: input.type,
@@ -327,14 +348,12 @@ export class LaunchError extends Error {
 }
 
 export async function connectCreateWorker(
-  cloudOrigin: string,
   scriptName: string,
   services: LaunchServiceId[] = [],
   signal?: AbortSignal,
 ): Promise<CreatedWorker> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/worker/create`, {
+  const response = await connectFetch("/connect/worker/create", {
     method: "POST",
-    credentials: "include",
     signal,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(services.length ? { scriptName, services } : { scriptName }),
@@ -351,10 +370,9 @@ export async function connectCreateWorker(
   };
 }
 
-export async function connectSelect(cloudOrigin: string, scriptName: string | null, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/worker`, {
+export async function connectSelect(scriptName: string | null, signal?: AbortSignal): Promise<void> {
+  const response = await connectFetch("/connect/worker", {
     method: "POST",
-    credentials: "include",
     signal,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ scriptName }),
@@ -363,14 +381,17 @@ export async function connectSelect(cloudOrigin: string, scriptName: string | nu
   if (!response.ok) throw new Error(data.error || "worker_select_failed");
 }
 
-export async function connectClearWorker(cloudOrigin: string): Promise<void> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/worker/clear`, { method: "POST", credentials: "include" });
+export async function connectClearWorker(): Promise<void> {
+  const response = await connectFetch("/connect/worker/clear", { method: "POST" });
   if (!response.ok) throw new Error("worker_clear_failed");
 }
 
-export async function connectDisconnect(cloudOrigin: string): Promise<void> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/disconnect`, { method: "POST", credentials: "include" });
-  if (!response.ok) throw new Error("connection_disconnect_failed");
+/**
+ * Logs out. The runtime serves no disconnect route: its bearer is memory-only, so dropping it is the whole logout
+ * and the stored runtime URL stays (it is the user's backend, not a session).
+ */
+export async function connectDisconnect(): Promise<void> {
+  setRuntimeSession(null);
 }
 
 export type ScannedDatabase = { id: string; name: string; script: string };
@@ -437,8 +458,8 @@ const serviceBinding: Record<DataService, string> = {
   vectorize: "vectorize",
 };
 
-export async function connectDataCatalog(cloudOrigin: string): Promise<Record<DataService, DatabaseCatalogRow[]>> {
-  const data = await fetchScan(cloudOrigin);
+export async function connectDataCatalog(): Promise<Record<DataService, DatabaseCatalogRow[]>> {
+  const data = await fetchScan();
   const groups: Record<DataService, Map<string, DatabaseCatalogRow>> = {
     d1: new Map(),
     kv: new Map(),
@@ -483,8 +504,8 @@ export async function connectDataCatalog(cloudOrigin: string): Promise<Record<Da
   };
 }
 
-export async function connectDatabases(cloudOrigin: string): Promise<DatabaseCatalogRow[]> {
-  return (await connectDataCatalog(cloudOrigin)).d1;
+export async function connectDatabases(): Promise<DatabaseCatalogRow[]> {
+  return (await connectDataCatalog()).d1;
 }
 
 export type StorageBucket = {
@@ -536,10 +557,10 @@ export type R2List = {
   truncated: boolean;
 };
 
-export async function connectStorageBuckets(cloudOrigin: string): Promise<StorageCatalog> {
+export async function connectStorageBuckets(): Promise<StorageCatalog> {
   const [scanResult, accountResult] = await Promise.allSettled([
-    fetchScan(cloudOrigin),
-    postJson<{ buckets?: Omit<StorageBucket, "id" | "scripts">[]; metrics?: "ok" | "unavailable" }>(cloudOrigin, "/cloud/v1/connect/r2/buckets", {}),
+    fetchScan(),
+    postJson<{ buckets?: Omit<StorageBucket, "id" | "scripts">[]; metrics?: "ok" | "unavailable" }>("/connect/r2/buckets", {}),
   ]);
   if (scanResult.status !== "fulfilled") throw scanResult.reason;
   const bound = bindingsFromScan(scanResult.value);
@@ -601,15 +622,15 @@ function emptyBucket(name: string): StorageBucket {
   };
 }
 
-export async function connectR2Bucket(cloudOrigin: string, bucket: string, jurisdiction = ""): Promise<StorageBucket> {
+export async function connectR2Bucket(bucket: string, jurisdiction = ""): Promise<StorageBucket> {
   const params = new URLSearchParams({ bucket });
   if (jurisdiction) params.set("jurisdiction", jurisdiction);
-  const row = await getJson<Omit<StorageBucket, "id" | "scripts">>(cloudOrigin, `/cloud/v1/connect/r2/bucket?${params}`);
+  const row = await getJson<Omit<StorageBucket, "id" | "scripts">>(`/connect/r2/bucket?${params}`);
   return { ...emptyBucket(row.name), ...row, id: row.name, scripts: [] };
 }
 
-export async function connectR2Objects(cloudOrigin: string, bucket: string, query: { prefix?: string; cursor?: string; jurisdiction?: string } = {}): Promise<R2List> {
-  return postJson<R2List>(cloudOrigin, "/cloud/v1/connect/r2", { bucket, ...query });
+export async function connectR2Objects(bucket: string, query: { prefix?: string; cursor?: string; jurisdiction?: string } = {}): Promise<R2List> {
+  return postJson<R2List>("/connect/r2", { bucket, ...query });
 }
 
 export type AiBindingRow = {
@@ -628,8 +649,8 @@ export type AiBindingCatalog = {
   bindings: AiBindingRow[];
 };
 
-export async function connectAiBindings(cloudOrigin: string): Promise<AiBindingCatalog> {
-  const data = await getJson<Partial<AiBindingCatalog>>(cloudOrigin, "/cloud/v1/connect/ai");
+export async function connectAiBindings(): Promise<AiBindingCatalog> {
+  const data = await getJson<Partial<AiBindingCatalog>>("/connect/ai");
   if (data.source !== "bindings" && data.source !== "no_ai_binding") {
     throw new Error("request_failed");
   }
@@ -659,26 +680,26 @@ function finiteOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-export function r2ObjectHref(cloudOrigin: string, bucket: string, key: string, download = false, jurisdiction = ""): string {
-  const url = new URL(`${origin(cloudOrigin)}/cloud/v1/connect/r2/object`);
+/** The connect path of one R2 object: the same route on the cloud and on the runtime. */
+export function r2ObjectPath(bucket: string, key: string, download = false, jurisdiction = ""): string {
+  const url = new URL("/connect/r2/object", "https://connect.invalid");
   url.searchParams.set("bucket", bucket);
   url.searchParams.set("key", key);
   if (jurisdiction && jurisdiction !== "default") url.searchParams.set("jurisdiction", jurisdiction);
   if (download) url.searchParams.set("download", "1");
-  return url.toString();
+  return `${url.pathname}${url.search}`;
 }
 
-export async function connectDatabaseActivity(cloudOrigin: string, signal?: AbortSignal): Promise<DatabaseActivityRow[]> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/databases/activity`, { credentials: "include", signal });
+export async function connectDatabaseActivity(signal?: AbortSignal): Promise<DatabaseActivityRow[]> {
+  const response = await connectFetch("/connect/databases/activity", { signal });
   const data = (await response.json().catch(() => ({}))) as { rows?: DatabaseActivityRow[]; error?: string };
   if (!response.ok) throw new Error(data.error || "activity_failed");
   return data.rows ?? [];
 }
 
-export async function connectDatabaseView(cloudOrigin: string, id: string, query: DatabaseQuery = {}): Promise<DatabaseGrid> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/database`, {
+export async function connectDatabaseView(id: string, query: DatabaseQuery = {}): Promise<DatabaseGrid> {
+  const response = await connectFetch("/connect/database", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id, ...query }),
   });
@@ -710,29 +731,28 @@ export type VectorGrid = {
   cursorExpires: string | null;
 };
 
-export async function connectKvView(cloudOrigin: string, id: string, query: { prefix?: string; cursor?: string } = {}): Promise<KvGrid> {
-  return postJson<KvGrid>(cloudOrigin, "/cloud/v1/connect/kv", { id, ...query });
+export async function connectKvView(id: string, query: { prefix?: string; cursor?: string } = {}): Promise<KvGrid> {
+  return postJson<KvGrid>("/connect/kv", { id, ...query });
 }
 
-export async function connectKvUpdate(cloudOrigin: string, id: string, write: { updates?: { key: string; value: string }[]; deletes?: string[] }): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/kv/update", { id, ...write });
+export async function connectKvUpdate(id: string, write: { updates?: { key: string; value: string }[]; deletes?: string[] }): Promise<void> {
+  await postJson("/connect/kv/update", { id, ...write });
 }
 
-export async function connectVectorView(cloudOrigin: string, id: string, cursor = ""): Promise<VectorGrid> {
-  return postJson<VectorGrid>(cloudOrigin, "/cloud/v1/connect/vectorize", { id, cursor });
+export async function connectVectorView(id: string, cursor = ""): Promise<VectorGrid> {
+  return postJson<VectorGrid>("/connect/vectorize", { id, cursor });
 }
 
-async function getJson<T>(cloudOrigin: string, path: string): Promise<T> {
-  const response = await fetch(`${origin(cloudOrigin)}${path}`, { credentials: "include" });
+async function getJson<T>(path: string): Promise<T> {
+  const response = await connectFetch(path);
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   return data;
 }
 
-async function postJson<T>(cloudOrigin: string, path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${origin(cloudOrigin)}${path}`, {
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await connectFetch(path, {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -741,10 +761,9 @@ async function postJson<T>(cloudOrigin: string, path: string, body: unknown): Pr
   return data;
 }
 
-export async function connectDatabaseUpdate(cloudOrigin: string, id: string, write: DatabaseWrite): Promise<void> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/database/update`, {
+export async function connectDatabaseUpdate(id: string, write: DatabaseWrite): Promise<void> {
+  const response = await connectFetch("/connect/database/update", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id, ...write }),
   });
@@ -752,15 +771,15 @@ export async function connectDatabaseUpdate(cloudOrigin: string, id: string, wri
   if (!response.ok) throw new Error(data.error || "request_failed");
 }
 
-async function fetchScan(cloudOrigin: string, signal?: AbortSignal, fresh = false): Promise<Scan> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/architecture${fresh ? "?fresh=1" : ""}`, { credentials: "include", signal });
+async function fetchScan(signal?: AbortSignal, fresh = false): Promise<Scan> {
+  const response = await connectFetch(`/connect/architecture${fresh ? "?fresh=1" : ""}`, { signal });
   const data = (await response.json().catch(() => ({}))) as Scan;
   if (!response.ok) throw new Error(data.error || "scan_failed");
   return data;
 }
 
-export async function connectArchitecture(cloudOrigin: string, signal?: AbortSignal, fresh = false): Promise<OverviewModel> {
-  return mapScan(await fetchScan(cloudOrigin, signal, fresh));
+export async function connectArchitecture(signal?: AbortSignal, fresh = false): Promise<OverviewModel> {
+  return mapScan(await fetchScan(signal, fresh));
 }
 
 /** Failed activity request; `status` is the HTTP status, `code` the cloud `error` field. 401 means the stream must stop. */
@@ -776,14 +795,13 @@ export class ActivityRequestError extends Error {
 }
 
 export async function connectActivity(
-  cloudOrigin: string,
   query: { since: number; limit?: number; project?: string },
   signal?: AbortSignal,
 ): Promise<ActivityPage> {
   const params = new URLSearchParams({ since: String(query.since) });
   if (query.limit) params.set("limit", String(query.limit));
   if (query.project) params.set("project", query.project);
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/activity?${params}`, { credentials: "include", signal });
+  const response = await connectFetch(`/connect/activity?${params}`, { signal });
   const data = (await response.json().catch(() => ({}))) as Partial<ActivityPage> & { error?: string };
   if (!response.ok) throw new ActivityRequestError(response.status, data.error || "activity_failed");
   if (!Array.isArray(data.events) || typeof data.next_since !== "number" || typeof data.latest_seq !== "number") {
@@ -792,12 +810,8 @@ export async function connectActivity(
   return { events: data.events, next_since: data.next_since, latest_seq: data.latest_seq, has_more: data.has_more === true };
 }
 
-export function connectLiveUrl(cloudOrigin: string, since: number): string {
-  return `${origin(cloudOrigin).replace(/^http/i, "ws")}/cloud/v1/connect/live?since=${since}`;
-}
-
-export async function connectCloudProjects(cloudOrigin: string, signal?: AbortSignal): Promise<CloudProject[]> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/projects`, { credentials: "include", signal });
+export async function connectCloudProjects(signal?: AbortSignal): Promise<CloudProject[]> {
+  const response = await connectFetch("/connect/projects", { signal });
   const data = (await response.json().catch(() => ({}))) as { projects?: CloudProject[]; error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   return Array.isArray(data.projects) ? data.projects : [];
@@ -806,18 +820,18 @@ export async function connectCloudProjects(cloudOrigin: string, signal?: AbortSi
 export type CloudProjectWrite = { id: string; name: string; mode: string; primary_script: string | null };
 
 /** Creates a Project in the session's Organization (hosted Projects, the same ones the hosted MCP sees). */
-export async function connectCreateProject(cloudOrigin: string, input: { name: string; primary_script?: string | null }): Promise<CloudProjectWrite> {
-  return (await postJson<{ project: CloudProjectWrite }>(cloudOrigin, "/cloud/v1/connect/projects/create", input)).project;
+export async function connectCreateProject(input: { name: string; primary_script?: string | null }): Promise<CloudProjectWrite> {
+  return (await postJson<{ project: CloudProjectWrite }>("/connect/projects/create", input)).project;
 }
 
 /** Renames a Project or sets/clears its primary Worker (`primary_script: null` clears it). */
-export async function connectUpdateProject(cloudOrigin: string, input: { id: string; name?: string; primary_script?: string | null }): Promise<CloudProjectWrite> {
-  return (await postJson<{ project: CloudProjectWrite }>(cloudOrigin, "/cloud/v1/connect/projects/update", input)).project;
+export async function connectUpdateProject(input: { id: string; name?: string; primary_script?: string | null }): Promise<CloudProjectWrite> {
+  return (await postJson<{ project: CloudProjectWrite }>("/connect/projects/update", input)).project;
 }
 
 /** Removes a Project from Flarepunk. Nothing in Cloudflare is deleted. */
-export async function connectDeleteProject(cloudOrigin: string, id: string): Promise<void> {
-  await postJson<{ ok: boolean }>(cloudOrigin, "/cloud/v1/connect/projects/delete", { id });
+export async function connectDeleteProject(id: string): Promise<void> {
+  await postJson<{ ok: boolean }>("/connect/projects/delete", { id });
 }
 
 export type DefaultBotZone = {
@@ -967,7 +981,6 @@ export type WorkerLogsPage = {
 };
 
 export async function connectWorkerLogs(
-  cloudOrigin: string,
   script: string,
   options: { q?: string; errors?: boolean; from?: number; to?: number; offset?: string; signal?: AbortSignal },
 ): Promise<WorkerLogsPage> {
@@ -977,8 +990,7 @@ export async function connectWorkerLogs(
   if (options.from) params.set("from", String(options.from));
   if (options.to) params.set("to", String(options.to));
   if (options.offset) params.set("offset", options.offset);
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/workers/logs?${params}`, {
-    credentials: "include",
+  const response = await connectFetch(`/connect/workers/logs?${params}`, {
     signal: options.signal,
   });
   const data = (await response.json().catch(() => ({}))) as WorkerLogsPage & { error?: string };
@@ -995,11 +1007,29 @@ export async function connectWorkerLogs(
   };
 }
 
-export function connectWorkerLogsLiveUrl(cloudOrigin: string, script: string, options: { q?: string; errors?: boolean } = {}): string {
+/**
+ * The live log tail. A WebSocket cannot carry an Authorization header, so the dashboard first asks for a single-use
+ * ticket and puts only that in the URL; the bearer never appears in a URL.
+ */
+export async function connectWorkerLogsLiveUrl(
+  script: string,
+  options: { q?: string; errors?: boolean } = {},
+): Promise<string> {
+  const runtimeUrl = runtimeOrigin();
+  if (!runtimeUrl) throw new Error("no_runtime");
   const params = new URLSearchParams({ script });
   if (options.q) params.set("q", options.q);
   if (options.errors) params.set("errors", "1");
-  return `${origin(cloudOrigin).replace(/^http/i, "ws")}/cloud/v1/connect/workers/logs/live?${params}`;
+  params.set("ticket", await connectWsTicket());
+  return `${runtimeUrl.replace(/^http/i, "ws")}/connect/workers/logs/live?${params}`;
+}
+
+/** A single-use, 30 s ticket for one WebSocket upgrade on the runtime. */
+async function connectWsTicket(): Promise<string> {
+  const response = await runtimeFetch("/connect/ws-ticket", { method: "POST" });
+  const data = (await response.json().catch(() => ({}))) as { ticket?: string; error?: string };
+  if (!response.ok || typeof data.ticket !== "string" || !data.ticket) throw new Error(data.error || "ws_ticket_failed");
+  return data.ticket;
 }
 
 export type WorkerConfigWrite =
@@ -1015,9 +1045,8 @@ export type WorkerConfigWrite =
   | { script: string; op: "compat"; date: string }
   | { script: string; op: "ratelimit.set"; limits: { name: string; limit: number; period: number; namespaceId?: string }[] };
 
-export async function connectWorkerVars(cloudOrigin: string, script: string, signal?: AbortSignal): Promise<{ name: string; value: string }[]> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/workers/config?script=${encodeURIComponent(script)}`, {
-    credentials: "include",
+export async function connectWorkerVars(script: string, signal?: AbortSignal): Promise<{ name: string; value: string }[]> {
+  const response = await connectFetch(`/connect/workers/config?script=${encodeURIComponent(script)}`, {
     signal,
   });
   const data = (await response.json().catch(() => ({}))) as { vars?: { name?: string; value?: string }[]; error?: string };
@@ -1027,13 +1056,12 @@ export async function connectWorkerVars(cloudOrigin: string, script: string, sig
     .map((row) => ({ name: row.name!.trim(), value: typeof row.value === "string" ? row.value : "" }));
 }
 
-export async function connectWorkerConfig(cloudOrigin: string, body: WorkerConfigWrite): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/workers/config", body);
+export async function connectWorkerConfig(body: WorkerConfigWrite): Promise<void> {
+  await postJson("/connect/workers/config", body);
 }
 
-export async function connectWorkerMetrics(cloudOrigin: string, script: string, signal?: AbortSignal): Promise<WorkerMetrics> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/workers/metrics?script=${encodeURIComponent(script)}`, {
-    credentials: "include",
+export async function connectWorkerMetrics(script: string, signal?: AbortSignal): Promise<WorkerMetrics> {
+  const response = await connectFetch(`/connect/workers/metrics?script=${encodeURIComponent(script)}`, {
     signal,
   });
   const data = (await response.json().catch(() => ({}))) as WorkerMetrics & { error?: string };
@@ -1063,8 +1091,8 @@ export type FreeTierCheck = {
 export type FreeTier = { eligible: boolean; blockers: string[]; checks: FreeTierCheck[]; unmeasured: string[] };
 
 // Project-scoped usage vs Workers Free limits. null when the check could not run (badge stays hidden).
-export async function connectFreeTier(cloudOrigin: string, signal?: AbortSignal): Promise<FreeTier | null> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/free-tier`, { credentials: "include", signal });
+export async function connectFreeTier(signal?: AbortSignal): Promise<FreeTier | null> {
+  const response = await connectFetch("/connect/free-tier", { signal });
   const data = (await response.json().catch(() => ({}))) as Partial<FreeTier> & { status?: string };
   if (!response.ok || data.status !== "ok") return null;
   const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
@@ -1074,8 +1102,8 @@ export async function connectFreeTier(cloudOrigin: string, signal?: AbortSignal)
   return { eligible: data.eligible === true, blockers: strings(data.blockers), checks, unmeasured: strings(data.unmeasured) };
 }
 
-export async function connectArchitectureLive(cloudOrigin: string, signal?: AbortSignal): Promise<ArchitectureLive> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/architecture/live`, { credentials: "include", signal });
+export async function connectArchitectureLive(signal?: AbortSignal): Promise<ArchitectureLive> {
+  const response = await connectFetch("/connect/architecture/live", { signal });
   const data = (await response.json().catch(() => ({}))) as ArchitectureLive & { error?: string };
   if (!response.ok) throw new Error(data.error || "live_failed");
   return {
@@ -1115,12 +1143,10 @@ function normalizeDefaults(defaults: DefaultBots | undefined): DefaultBots | und
 }
 
 export async function connectEdgeDefault(
-  cloudOrigin: string,
   body: { zoneId: string; setting: "https" | "bot_fight" | "canonical" | "waf"; value: "on" | "off" },
 ): Promise<EdgeDefaultWrite> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/defaults`, {
+  const response = await connectFetch("/connect/defaults", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -1155,9 +1181,8 @@ export type LatestBuild = {
   trigger: string | null;
 };
 
-export async function connectLatestBuild(cloudOrigin: string, script: string, signal?: AbortSignal): Promise<LatestBuild> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/builds/latest?script=${encodeURIComponent(script)}`, {
-    credentials: "include",
+export async function connectLatestBuild(script: string, signal?: AbortSignal): Promise<LatestBuild> {
+  const response = await connectFetch(`/connect/builds/latest?script=${encodeURIComponent(script)}`, {
     signal,
   });
   const data = (await response.json().catch(() => ({}))) as Partial<LatestBuild> & { error?: string };
@@ -1191,8 +1216,8 @@ function emptyLatest(status: "reconnect" | "unavailable"): LatestBuild {
   return { status, outcome: null, durationMs: null, commit: null, commitMessage: null, author: null, trigger: null };
 }
 
-export async function connectBuildCurrent(cloudOrigin: string, signal?: AbortSignal): Promise<BuildCurrent> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/builds/current`, { credentials: "include", signal });
+export async function connectBuildCurrent(signal?: AbortSignal): Promise<BuildCurrent> {
+  const response = await connectFetch("/connect/builds/current", { signal });
   const data = (await response.json().catch(() => ({}))) as Partial<BuildCurrent> & { error?: string };
   if (response.status === 401 || data.status === "reconnect" || data.error === "not_connected") {
     return { status: "reconnect", source: null, branch: null, phase: null, updatedAt: null };
@@ -1231,9 +1256,9 @@ export type DeploymentsList = {
   canRollback: boolean;
 };
 
-export async function connectDeployments(cloudOrigin: string, preview?: string, signal?: AbortSignal): Promise<DeploymentsList> {
+export async function connectDeployments(preview?: string, signal?: AbortSignal): Promise<DeploymentsList> {
   const query = preview ? `?preview=${encodeURIComponent(preview)}` : "";
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/deployments${query}`, { credentials: "include", signal });
+  const response = await connectFetch(`/connect/deployments${query}`, { signal });
   const data = (await response.json().catch(() => ({}))) as DeploymentsList & { error?: string };
   if (response.status === 401 || data.status === "reconnect" || data.error === "reconnect" || data.error === "not_connected") {
     return { status: "reconnect", lane: preview ? "preview" : "worker", deployments: [], versionUrls: null, canRollback: false };
@@ -1248,10 +1273,9 @@ export async function connectDeployments(cloudOrigin: string, preview?: string, 
   };
 }
 
-export async function connectDeploymentRollback(cloudOrigin: string, versionId: string, message: string): Promise<void> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/deployments/rollback`, {
+export async function connectDeploymentRollback(versionId: string, message: string): Promise<void> {
+  const response = await connectFetch("/connect/deployments/rollback", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ versionId, message }),
   });
@@ -1259,14 +1283,14 @@ export async function connectDeploymentRollback(cloudOrigin: string, versionId: 
   if (!response.ok) throw new Error(data.detail || data.error || "rollback_failed");
 }
 
-export async function connectVersionUrls(cloudOrigin: string, enabled: boolean): Promise<VersionUrls> {
-  const data = await postJson<{ versionUrls?: VersionUrls; error?: string; detail?: string }>(cloudOrigin, "/cloud/v1/connect/deployments/version-urls", { enabled });
+export async function connectVersionUrls(enabled: boolean): Promise<VersionUrls> {
+  const data = await postJson<{ versionUrls?: VersionUrls; error?: string; detail?: string }>("/connect/deployments/version-urls", { enabled });
   if (!data.versionUrls) throw new Error(data.detail || data.error || "version_urls_failed");
   return data.versionUrls;
 }
 
-export async function connectPreviews(cloudOrigin: string, signal?: AbortSignal): Promise<PreviewList> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/previews`, { credentials: "include", signal });
+export async function connectPreviews(signal?: AbortSignal): Promise<PreviewList> {
+  const response = await connectFetch("/connect/previews", { signal });
   const data = (await response.json().catch(() => ({}))) as PreviewList & { error?: string };
   if (!response.ok) throw new Error(data.error || "previews_failed");
   return {
@@ -1286,8 +1310,8 @@ export async function connectPreviews(cloudOrigin: string, signal?: AbortSignal)
 export type EnvironmentRow = { scriptName: string; environmentName: string; isDefault: boolean };
 export type EnvironmentList = { status: "ok" | "unavailable" | "reconnect"; environments: EnvironmentRow[] };
 
-export async function connectEnvironments(cloudOrigin: string, signal?: AbortSignal): Promise<EnvironmentList> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/environments`, { credentials: "include", signal });
+export async function connectEnvironments(signal?: AbortSignal): Promise<EnvironmentList> {
+  const response = await connectFetch("/connect/environments", { signal });
   const data = (await response.json().catch(() => ({}))) as EnvironmentList & { error?: string };
   if (!response.ok) throw new Error(data.error || "environments_failed");
   return { status: data.status ?? "unavailable", environments: data.environments ?? [] };
@@ -1295,23 +1319,23 @@ export async function connectEnvironments(cloudOrigin: string, signal?: AbortSig
 
 export type RepoImportSource = "github" | "empty";
 
-export async function connectRepo(cloudOrigin: string, signal?: AbortSignal): Promise<RepoLink | null> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repo`, { credentials: "include", signal });
+export async function connectRepo(signal?: AbortSignal): Promise<RepoLink | null> {
+  const response = await connectFetch("/connect/repo", { signal });
   const data = (await response.json().catch(() => ({}))) as { repo?: RepoLink | null; error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   return data.repo ?? null;
 }
 
 // Flarepunk D1 row if present, else Cloudflare Builds git_repository (dashboard Settings > Builds).
-export async function connectSourceRepo(cloudOrigin: string, signal?: AbortSignal): Promise<RepoLink | null> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repo`, { credentials: "include", signal });
+export async function connectSourceRepo(signal?: AbortSignal): Promise<RepoLink | null> {
+  const response = await connectFetch("/connect/repo", { signal });
   const data = (await response.json().catch(() => ({}))) as { repo?: RepoLink | null; cloudflareRepo?: RepoLink | null; error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   return data.repo ?? data.cloudflareRepo ?? null;
 }
 
-export async function connectRepoCandidates(cloudOrigin: string, signal?: AbortSignal): Promise<{ status: "ok" | "unavailable" | "reconnect"; candidates: RepoCandidate[] }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repo/candidates`, { credentials: "include", signal });
+export async function connectRepoCandidates(signal?: AbortSignal): Promise<{ status: "ok" | "unavailable" | "reconnect"; candidates: RepoCandidate[] }> {
+  const response = await connectFetch("/connect/repo/candidates", { signal });
   const data = (await response.json().catch(() => ({}))) as { status?: string; candidates?: RepoCandidate[]; error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   return { status: data.status === "ok" || data.status === "reconnect" ? data.status : "unavailable", candidates: data.candidates ?? [] };
@@ -1320,10 +1344,9 @@ export async function connectRepoCandidates(cloudOrigin: string, signal?: AbortS
 export type AccountRepo = RepoCandidate & { worker: string | null };
 
 export async function connectAccountRepos(
-  cloudOrigin: string,
   signal?: AbortSignal,
 ): Promise<{ status: "ok" | "unavailable" | "reconnect"; repos: AccountRepo[] }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repos`, { credentials: "include", signal });
+  const response = await connectFetch("/connect/repos", { signal });
   const data = (await response.json().catch(() => ({}))) as { status?: string; repos?: AccountRepo[]; error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   const repos: AccountRepo[] = (data.repos ?? []).map((row) => ({
@@ -1347,10 +1370,9 @@ export class GithubRepoUnknownError extends Error {
   }
 }
 
-export async function connectRepoImport(cloudOrigin: string, body: { source: RepoImportSource; repoName?: string; repoFullName?: string; namespace?: string; productionBranch?: string; confirm?: true }): Promise<RepoLink> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repo/import`, {
+export async function connectRepoImport(body: { source: RepoImportSource; repoName?: string; repoFullName?: string; namespace?: string; productionBranch?: string; confirm?: true }): Promise<RepoLink> {
+  const response = await connectFetch("/connect/repo/import", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -1363,27 +1385,26 @@ export async function connectRepoImport(cloudOrigin: string, body: { source: Rep
   return data.repo;
 }
 
-export async function connectRepoLink(cloudOrigin: string, body: Pick<RepoCandidate, "provider" | "namespace" | "repoName" | "repoFullName" | "productionBranch">): Promise<RepoLink> {
-  const data = await postJson<{ repo?: RepoLink }>(cloudOrigin, "/cloud/v1/connect/repo/link", body);
+export async function connectRepoLink(body: Pick<RepoCandidate, "provider" | "namespace" | "repoName" | "repoFullName" | "productionBranch">): Promise<RepoLink> {
+  const data = await postJson<{ repo?: RepoLink }>("/connect/repo/link", body);
   if (!data.repo) throw new Error("request_failed");
   return data.repo;
 }
 
-export async function connectRepoBuilds(cloudOrigin: string): Promise<RepoLink> {
-  const data = await postJson<{ repo?: RepoLink }>(cloudOrigin, "/cloud/v1/connect/repo/builds", {});
+export async function connectRepoBuilds(): Promise<RepoLink> {
+  const data = await postJson<{ repo?: RepoLink }>("/connect/repo/builds", {});
   if (!data.repo) throw new Error("request_failed");
   return data.repo;
 }
 
-export async function connectRepoUnlink(cloudOrigin: string): Promise<void> {
-  await postJson(cloudOrigin, "/cloud/v1/connect/repo/unlink", {});
+export async function connectRepoUnlink(): Promise<void> {
+  await postJson("/connect/repo/unlink", {});
 }
 
 export async function connectRepoBranches(
-  cloudOrigin: string,
   signal?: AbortSignal,
 ): Promise<{ status: "ok" | "unavailable" | "reconnect"; branches: Branch[]; latestCommit: RepoLatestCommit | null; sync: RepoSync; workers: string[] }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repo/branches`, { credentials: "include", signal });
+  const response = await connectFetch("/connect/repo/branches", { signal });
   const data = (await response.json().catch(() => ({}))) as {
     status?: string;
     branches?: Branch[];
@@ -1403,15 +1424,14 @@ export async function connectRepoBranches(
 }
 
 export async function connectRepoPreview(
-  cloudOrigin: string,
   name: string,
   body: { mode?: "default" | "isolated"; copyFromProduction?: boolean } = { mode: "default", copyFromProduction: false },
 ): Promise<{ ok: boolean; branch: string; url: string | null }> {
-  return postJson(cloudOrigin, `/cloud/v1/connect/repo/branches/${encodeURIComponent(name)}/preview`, body);
+  return postJson(`/connect/repo/branches/${encodeURIComponent(name)}/preview`, body);
 }
 
-export async function connectRepoReadme(cloudOrigin: string, signal?: AbortSignal): Promise<RepoReadme> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/repo/readme`, { credentials: "include", signal });
+export async function connectRepoReadme(signal?: AbortSignal): Promise<RepoReadme> {
+  const response = await connectFetch("/connect/repo/readme", { signal });
   const data = (await response.json().catch(() => ({}))) as RepoReadme & { error?: string };
   if (!response.ok) throw new Error(data.error || "request_failed");
   return {
@@ -1426,15 +1446,15 @@ export async function connectRepoReadme(cloudOrigin: string, signal?: AbortSigna
 export type PreviewStatus = { siteStatus: number | null; health: { health: Health; healthDetail: string } };
 
 // Slow half of a preview read (public probe + error rate). Merged into PreviewDetail by the overview.
-export async function connectPreviewStatus(cloudOrigin: string, name: string, signal?: AbortSignal): Promise<PreviewStatus | null> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/previews/status?name=${encodeURIComponent(name)}`, { credentials: "include", signal });
+export async function connectPreviewStatus(name: string, signal?: AbortSignal): Promise<PreviewStatus | null> {
+  const response = await connectFetch(`/connect/previews/status?name=${encodeURIComponent(name)}`, { signal });
   const data = (await response.json().catch(() => ({}))) as { status?: string; siteStatus?: number | null; health?: PreviewStatus["health"] };
   if (!response.ok || data.status !== "ok" || !data.health) return null;
   return { siteStatus: typeof data.siteStatus === "number" ? data.siteStatus : null, health: data.health };
 }
 
-export async function connectPreview(cloudOrigin: string, name: string, signal?: AbortSignal): Promise<PreviewDetail> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/previews/read?name=${encodeURIComponent(name)}`, { credentials: "include", signal });
+export async function connectPreview(name: string, signal?: AbortSignal): Promise<PreviewDetail> {
+  const response = await connectFetch(`/connect/previews/read?name=${encodeURIComponent(name)}`, { signal });
   const data = (await response.json().catch(() => ({}))) as { status?: string; preview?: PreviewDetail; error?: string };
   if (response.status === 404) throw new Error("not_found");
   if (!response.ok) throw new Error(data.error || "preview_failed");
@@ -1774,10 +1794,6 @@ function inheritProtection(routes: Route[], host: string): Route | undefined {
   );
 }
 
-function origin(cloudOrigin: string): string {
-  return cloudOrigin.replace(/\/$/, "");
-}
-
 export type TeardownScope = "project" | "environment";
 export type TeardownKind = "d1" | "kv" | "r2" | "queue" | "hyperdrive" | "vectorize";
 export type TeardownHolder = { script: string; preview?: string };
@@ -1812,12 +1828,11 @@ export type TeardownPlan = {
 export type TeardownResult = { key: string; label: string; ok: boolean; error?: string; remaining?: number };
 export type TeardownTarget = { scope: TeardownScope; preview?: string; attached?: string[] };
 
-export async function connectTeardownPlan(cloudOrigin: string, target: TeardownTarget): Promise<TeardownPlan> {
-  return postJson<TeardownPlan>(cloudOrigin, "/cloud/v1/connect/teardown/plan", target);
+export async function connectTeardownPlan(target: TeardownTarget): Promise<TeardownPlan> {
+  return postJson<TeardownPlan>("/connect/teardown/plan", target);
 }
 
 export async function connectTeardown(
-  cloudOrigin: string,
   target: TeardownTarget,
   run: {
     confirm: string;
@@ -1826,18 +1841,22 @@ export async function connectTeardown(
     emptyBuckets: string[];
   },
 ): Promise<{ results: TeardownResult[] }> {
-  return postJson<{ results: TeardownResult[] }>(cloudOrigin, "/cloud/v1/connect/teardown", { ...target, ...run });
+  return postJson<{ results: TeardownResult[] }>("/connect/teardown", { ...target, ...run });
 }
 
 export type FeedbackKind = "feature" | "support" | "bug" | "general";
 
+/**
+ * Sends one support message. Feedback is operator data and the one cloud call left in the dashboard: it goes to
+ * `POST /cloud/v1/feedback`, which takes no auth, stores the message with the email the person typed, and is the only
+ * thing Flarepunk keeps. The browser info is not collected.
+ */
 export async function connectSendFeedback(
   cloudOrigin: string,
-  input: { kind: FeedbackKind; message: string; context: { page: string; project: string; userAgent: string; viewport: string } },
+  input: { kind: FeedbackKind; message: string; email: string; context: { page: string; project: string; viewport: string } },
 ): Promise<void> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/feedback`, {
+  const response = await cloudFetch(cloudOrigin, "/cloud/v1/feedback", {
     method: "POST",
-    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
   });

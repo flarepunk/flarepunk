@@ -13,12 +13,10 @@ import {
 } from "../../connect-api.ts";
 
 export function DeploymentsControl({
-  cloudOrigin,
   scriptName,
   previewSlug,
   onRolledBack,
 }: {
-  cloudOrigin: string;
   scriptName: string;
   previewSlug: string;
   onRolledBack: () => void;
@@ -78,7 +76,7 @@ export function DeploymentsControl({
   }, [open, confirm]);
 
   useEffect(() => {
-    if (!cloudOrigin || !scriptName) return;
+    if (!scriptName) return;
     setConfirm(null);
     setMessage("");
     const hit = cache.current.get(cacheKey);
@@ -92,7 +90,7 @@ export function DeploymentsControl({
     setList(null);
     setLoading(true);
     setNotice("");
-    void connectDeployments(cloudOrigin, previewSlug || undefined, controller.signal)
+    void connectDeployments(previewSlug || undefined, controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         remember(cacheKey, next);
@@ -107,16 +105,16 @@ export function DeploymentsControl({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [cloudOrigin, scriptName, previewSlug, cacheKey]);
+  }, [scriptName, previewSlug, cacheKey]);
 
   async function rollback() {
     if (!confirm || !list?.canRollback) return;
     setBusy(true);
     setNotice("");
     try {
-      await connectDeploymentRollback(cloudOrigin, confirm.versionId, message);
+      await connectDeploymentRollback(confirm.versionId, message);
       onRolledBack();
-      const next = await connectDeployments(cloudOrigin, previewSlug || undefined);
+      const next = await connectDeployments(previewSlug || undefined);
       remember(cacheKey, next);
       setConfirm(null);
       setMessage("");
@@ -131,14 +129,14 @@ export function DeploymentsControl({
     setEnabling(true);
     setNotice("");
     try {
-      const versionUrls = await connectVersionUrls(cloudOrigin, true);
+      const versionUrls = await connectVersionUrls(true);
       setList((current) => {
         if (!current) return current;
         const next = { ...current, versionUrls };
         cache.current.set(cacheKey, next);
         return next;
       });
-      const next = await connectDeployments(cloudOrigin, previewSlug || undefined);
+      const next = await connectDeployments(previewSlug || undefined);
       remember(cacheKey, next);
     } catch (reason: unknown) {
       setNotice(reason instanceof Error ? reason.message : "version_urls_failed");

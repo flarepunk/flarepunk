@@ -1,38 +1,40 @@
+// `flarepunk connect` points at the dashboard; it does not sign in. Cloudflare consent needs a browser, and the runtime URL
+// that consent is for is the user's own — the dashboard stores it. The one thing the CLI can check on its own is that the
+// stored runtime answers, so `connect status` reads `FLAREPUNK_RUNTIME_URL` and asks it for `/health`.
+const DEFAULT_DASHBOARD = "https://app.flarepunk.com";
+
 export async function connect(subcommand?: string): Promise<void> {
-  const origin = getCloudOrigin();
-
   if (subcommand === "status") {
-    const response = await fetch(`${origin}/cloud/v1/connect/status`);
-    if (!response.ok) throw new Error("connect_status_failed");
-
-    const data = (await response.json()) as {
-      status?: string;
-      accountId?: string | null;
-      zoneName?: string | null;
-      scriptName?: string | null;
-    };
-
-    process.stdout.write(`status: ${data.status ?? "unknown"}\n`);
-    if (data.accountId != null) process.stdout.write(`account: ${data.accountId}\n`);
-    if (data.zoneName != null) process.stdout.write(`zone: ${data.zoneName}\n`);
-    if (data.scriptName != null) process.stdout.write(`worker: ${data.scriptName}\n`);
+    await status();
     return;
   }
+  process.stdout.write(`Sign in at ${dashboardOrigin()}/connect\n`);
+}
 
-  const dashboard = process.env.FLAREPUNK_DASHBOARD_ORIGIN?.replace(/\/+$/, "");
-  const login = dashboard ? `${dashboard}/cloud/v1/connect/login` : `${origin}/cloud/v1/connect/login`;
-  process.stdout.write(`Open ${login} to authorize Cloudflare and choose a Worker.\n`);
+/** The runtime URL the user stored (`FLAREPUNK_RUNTIME_URL`), with the health it reports. */
+async function status(): Promise<void> {
+  const origin = runtimeOrigin();
+  const response = await fetch(`${origin}/health`);
+  if (!response.ok) throw new Error("connect_status_failed");
+  const health = (await response.json().catch(() => ({}))) as { version?: unknown; schema?: unknown; installed?: unknown };
+  process.stdout.write(`runtime: ${origin}\n`);
+  if (typeof health.version === "string") process.stdout.write(`version: ${health.version}\n`);
+  if (typeof health.schema === "number") process.stdout.write(`schema: ${health.schema}\n`);
+  process.stdout.write(`installed: ${health.installed === true ? "yes" : "no"}\n`);
 }
 
 export async function disconnect(): Promise<void> {
-  const origin = getCloudOrigin();
-  const response = await fetch(`${origin}/cloud/v1/connect/disconnect`, { method: "POST" });
-  if (!response.ok) throw new Error("disconnect_failed");
-  process.stdout.write("Cloudflare connection removed.\n");
+  process.stdout.write(`Disconnecting is done in the dashboard: ${dashboardOrigin()}/connect\n`);
 }
 
-function getCloudOrigin(): string {
-  const origin = process.env.FLAREPUNK_CLOUD_ORIGIN;
-  if (!origin) throw new Error("missing_cloud_origin");
+/** The runtime's origin, without a trailing slash. There is no default: guessing a backend would be a wrong answer. */
+export function runtimeOrigin(): string {
+  const origin = process.env.FLAREPUNK_RUNTIME_URL?.trim();
+  if (!origin) throw new Error("missing_runtime_url (set FLAREPUNK_RUNTIME_URL; the dashboard shows it on /connect)");
   return origin.replace(/\/+$/, "");
+}
+
+export function dashboardOrigin(): string {
+  const origin = process.env.FLAREPUNK_DASHBOARD_ORIGIN?.trim();
+  return (origin || DEFAULT_DASHBOARD).replace(/\/+$/, "");
 }

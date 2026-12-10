@@ -68,7 +68,6 @@ const errors: Record<string, string> = {
 };
 
 export function Launch({
-  cloudOrigin,
   status,
   variant = "first",
   takenWorkers = [],
@@ -76,7 +75,6 @@ export function Launch({
   onLaunched,
   onDismiss,
 }: {
-  cloudOrigin: string;
   status: ConnectStatus;
   variant?: "first" | "next";
   takenWorkers?: string[];
@@ -105,7 +103,7 @@ export function Launch({
 
   useEffect(() => {
     const ac = new AbortController();
-    void connectWorkerCatalog(cloudOrigin, ac.signal)
+    void connectWorkerCatalog(ac.signal)
       .then((page) => {
         setWorkers(page.workers);
         setSubdomain(page.subdomain);
@@ -116,7 +114,7 @@ export function Launch({
         setError(message(reason));
       });
     return () => ac.abort();
-  }, [cloudOrigin]);
+  }, []);
 
   useEffect(() => {
     if (!workers) return;
@@ -160,7 +158,6 @@ export function Launch({
     try {
       if (option === "create") {
         const created = await connectCreateWorker(
-          cloudOrigin,
           name,
           services.map((def) => def.id),
           ac.signal,
@@ -175,7 +172,7 @@ export function Launch({
         setBusy(false);
         return;
       }
-      await connectSelect(cloudOrigin, picked, ac.signal);
+      await connectSelect(picked, ac.signal);
       await ensureProject(picked);
       if (ac.signal.aborted) return;
       onLaunched(picked);

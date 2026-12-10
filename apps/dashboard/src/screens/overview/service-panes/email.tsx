@@ -16,13 +16,13 @@ const DELIVERY_TARGET = 95;
 const BOUNCE_TARGET = 2;
 const COMPLAINT_TARGET = 0.1;
 
-export function EmailPane({ resource, cloudOrigin, accountId, preview, productionTarget, onHeader }: ServicePaneProps) {
+export function EmailPane({ resource, accountId, preview, productionTarget, onHeader }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
   const [health, setHealth] = useState<EmailHealth | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [previewOn, setPreviewOn] = useState<boolean | null>(null);
@@ -40,11 +40,11 @@ export function EmailPane({ resource, cloudOrigin, accountId, preview, productio
     setPreviewOn(null);
     setDropOn(null);
     setNotice("");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -52,7 +52,7 @@ export function EmailPane({ resource, cloudOrigin, accountId, preview, productio
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectEmailHealth(cloudOrigin, resourceId, picked ?? "", controller.signal)
+    void connectEmailHealth(resourceId, picked ?? "", controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -75,7 +75,7 @@ export function EmailPane({ resource, cloudOrigin, accountId, preview, productio
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, picked, tick]);
+  }, [resourceId, picked, tick]);
 
   // While a different domain is loading, the previous domain's numbers must not sit under the new name.
   const live = health && !switching ? health : null;
@@ -119,7 +119,7 @@ export function EmailPane({ resource, cloudOrigin, accountId, preview, productio
     if (key === "preview") setPreviewOn(enabled);
     else setDropOn(enabled);
     try {
-      const result = await connectEmailSetting(cloudOrigin, resourceId, { zoneId: domain.zoneId, tag: domain.tag, key, enabled });
+      const result = await connectEmailSetting(resourceId, { zoneId: domain.zoneId, tag: domain.tag, key, enabled });
       if (result.previewEnabled != null) setPreviewOn(result.previewEnabled);
       if (result.dropSuppressedRecipients != null) setDropOn(result.dropSuppressedRecipients);
       setHealth((current) =>

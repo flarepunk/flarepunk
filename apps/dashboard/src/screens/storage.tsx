@@ -21,12 +21,12 @@ const tabs: { id: StorageTab; label: string; create: string; noun: string; empty
   { id: "objects", label: "Durable Objects", create: "Create namespace", noun: "namespaces", empty: "" },
 ];
 
-export function Storage({ cloudOrigin, bucket, search = "" }: { cloudOrigin: string; bucket?: string; search?: string }) {
-  if (bucket) return <BucketBrowser cloudOrigin={cloudOrigin} name={bucket} search={search} />;
-  return <StorageList cloudOrigin={cloudOrigin} />;
+export function Storage({ bucket, search = "" }: { bucket?: string; search?: string }) {
+  if (bucket) return <BucketBrowser name={bucket} search={search} />;
+  return <StorageList />;
 }
 
-function StorageList({ cloudOrigin }: { cloudOrigin: string }) {
+function StorageList() {
   const [catalog, setCatalog] = useState<StorageCatalog | null>(null);
   const [tab, setTab] = useState<StorageTab>("r2");
   const [listError, setListError] = useState("");
@@ -37,11 +37,10 @@ function StorageList({ cloudOrigin }: { cloudOrigin: string }) {
   const live = tab === "r2";
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     let cancelled = false;
     setListError("");
     setLoadingList(true);
-    void connectStorageBuckets(cloudOrigin)
+    void connectStorageBuckets()
       .then((next) => {
         if (!cancelled) setCatalog(next);
       })
@@ -54,7 +53,7 @@ function StorageList({ cloudOrigin }: { cloudOrigin: string }) {
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin]);
+  }, []);
 
   const rows = catalog?.buckets ?? [];
   const workers = useMemo(() => {

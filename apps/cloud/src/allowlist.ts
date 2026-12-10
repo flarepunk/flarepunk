@@ -1,97 +1,41 @@
-export const cloudTables = ["accounts", "entitlements", "templates", "ai_consents", "connections", "feedback"] as const;
+// The stateless cloud Worker's whole surface: the provisioner, the two operator tables the dashboard reads, feedback,
+// and the opt-in MCP relay. Everything else is a 404 — there is no user-data route on this Worker any more.
+
+/** The only tables this Worker's D1 may hold. Enforced against the replayed migrations by scripts/check-boundaries.mjs. */
+export const cloudTables = ["feedback", "entitlements", "templates"] as const;
 
 export const cloudRoutes = [
   { method: "GET", path: "/cloud/v1/entitlements" },
   { method: "GET", path: "/cloud/v1/templates" },
-  { method: "POST", path: "/cloud/v1/accounts" },
-  { method: "POST", path: "/cloud/v1/ai-consent" },
-  { method: "GET", path: "/cloud/v1/connect/login" },
-  { method: "GET", path: "/cloud/v1/connect/callback" },
-  { method: "GET", path: "/cloud/v1/connect/status" },
-  { method: "GET", path: "/cloud/v1/connect/workers" },
-  { method: "POST", path: "/cloud/v1/connect/worker" },
-  { method: "POST", path: "/cloud/v1/connect/worker/create" },
-  { method: "POST", path: "/cloud/v1/connect/worker/clear" },
-  { method: "GET", path: "/cloud/v1/connect/activity" },
-  { method: "GET", path: "/cloud/v1/connect/live" },
-  { method: "GET", path: "/cloud/v1/connect/projects" },
-  { method: "POST", path: "/cloud/v1/connect/projects/create" },
-  { method: "POST", path: "/cloud/v1/connect/projects/update" },
-  { method: "POST", path: "/cloud/v1/connect/projects/delete" },
-  { method: "GET", path: "/cloud/v1/connect/orgs" },
-  { method: "POST", path: "/cloud/v1/connect/orgs/active" },
-  { method: "GET", path: "/cloud/v1/connect/org/members" },
-  { method: "POST", path: "/cloud/v1/connect/org/invites" },
-  { method: "POST", path: "/cloud/v1/connect/org/invites/revoke" },
-  { method: "GET", path: "/cloud/v1/connect/invites/peek" },
-  { method: "POST", path: "/cloud/v1/connect/invites/accept" },
-  { method: "POST", path: "/cloud/v1/connect/org/members/remove" },
-  { method: "POST", path: "/cloud/v1/connect/org/leave" },
-  { method: "POST", path: "/cloud/v1/connect/org/rename" },
-  { method: "GET", path: "/cloud/v1/connect/architecture" },
-  { method: "GET", path: "/cloud/v1/connect/architecture/live" },
-  { method: "GET", path: "/cloud/v1/connect/workers/metrics" },
-  { method: "GET", path: "/cloud/v1/connect/free-tier" },
-  { method: "GET", path: "/cloud/v1/connect/workers/config" },
-  { method: "POST", path: "/cloud/v1/connect/workers/config" },
-  { method: "GET", path: "/cloud/v1/connect/workers/logs" },
-  { method: "GET", path: "/cloud/v1/connect/workers/logs/live" },
-  { method: "GET", path: "/cloud/v1/connect/icon" },
-  { method: "POST", path: "/cloud/v1/connect/defaults" },
-  { method: "GET", path: "/cloud/v1/connect/previews" },
-  { method: "GET", path: "/cloud/v1/connect/deployments" },
-  { method: "POST", path: "/cloud/v1/connect/deployments/rollback" },
-  { method: "POST", path: "/cloud/v1/connect/deployments/version-urls" },
-  { method: "GET", path: "/cloud/v1/connect/builds/current" },
-  { method: "GET", path: "/cloud/v1/connect/builds/latest" },
-  { method: "GET", path: "/cloud/v1/connect/environments" },
-  { method: "GET", path: "/cloud/v1/connect/previews/read" },
-  { method: "GET", path: "/cloud/v1/connect/previews/status" },
-  { method: "GET", path: "/cloud/v1/connect/previews/resolve" },
-  { method: "GET", path: "/cloud/v1/connect/databases/activity" },
-  { method: "POST", path: "/cloud/v1/connect/database" },
-  { method: "POST", path: "/cloud/v1/connect/database/update" },
-  { method: "POST", path: "/cloud/v1/connect/kv" },
-  { method: "POST", path: "/cloud/v1/connect/kv/update" },
-  { method: "POST", path: "/cloud/v1/connect/vectorize" },
-  { method: "GET", path: "/cloud/v1/connect/ai" },
-  { method: "POST", path: "/cloud/v1/connect/services" },
-  { method: "POST", path: "/cloud/v1/connect/services/check" },
-  { method: "POST", path: "/cloud/v1/connect/r2/buckets" },
-  { method: "POST", path: "/cloud/v1/connect/r2" },
-  { method: "GET", path: "/cloud/v1/connect/r2/bucket" },
-  { method: "GET", path: "/cloud/v1/connect/r2/object" },
-  { method: "POST", path: "/cloud/v1/connect/teardown/plan" },
-  { method: "POST", path: "/cloud/v1/connect/teardown" },
-  { method: "POST", path: "/cloud/v1/connect/disconnect" },
-  { method: "POST", path: "/cloud/v1/connect/feedback" },
-  { method: "GET", path: "/cloud/v1/connect/repo" },
-  { method: "GET", path: "/cloud/v1/connect/repos" },
-  { method: "GET", path: "/cloud/v1/connect/repo/candidates" },
-  { method: "POST", path: "/cloud/v1/connect/repo/import" },
-  { method: "POST", path: "/cloud/v1/connect/repo/link" },
-  { method: "POST", path: "/cloud/v1/connect/repo/unlink" },
-  { method: "POST", path: "/cloud/v1/connect/repo/builds" },
-  { method: "GET", path: "/cloud/v1/connect/repo/branches" },
-  { method: "GET", path: "/cloud/v1/connect/repo/readme" },
-  { method: "GET", path: "/.well-known/oauth-authorization-server" },
-  { method: "GET", path: "/.well-known/oauth-protected-resource" },
-  { method: "POST", path: "/oauth/register" },
-  { method: "GET", path: "/oauth/authorize" },
-  { method: "GET", path: "/oauth/callback" },
-  { method: "POST", path: "/oauth/callback" },
-  { method: "POST", path: "/oauth/token" },
-  { method: "POST", path: "/mcp" },
+  { method: "POST", path: "/cloud/v1/feedback" },
+  // Stateless first-connect provisioner. CORS for these is dashboard-origin only, without credentials.
+  { method: "POST", path: "/provision/v1/exchange" },
+  { method: "POST", path: "/provision/v1/plan" },
+  { method: "POST", path: "/provision/v1/apply" },
+  { method: "POST", path: "/provision/v1/lookup" },
 ] as const;
-
-const REPO_PREVIEW = /^\/cloud\/v1\/connect\/repo\/branches\/[^/]+\/preview$/;
-const SERVICE_ROUTE = /^\/cloud\/v1\/connect\/services\/[^/]+/;
 
 export type CloudRoute = (typeof cloudRoutes)[number]["path"];
 
+/** The MCP Worker name the relay prefixes onto the label. Fixed (contracts.md): never a resource that is not ours. */
+export const MCP_SCRIPT = "flarepunk-mcp";
+
+/** A workers.dev subdomain label: what DNS allows, and nothing that could escape the hostname. */
+export const RELAY_LABEL = /^[a-z0-9-]{1,63}$/;
+
+/**
+ * The opt-in relay's paths: `/<label>/mcp`, `/<label>/.well-known/*` and `/<label>/oauth/*`, where `<label>` is the
+ * account's workers.dev subdomain. This is a shape rather than a fixed path, so it is matched here and kept out of
+ * `cloudRoutes`; `relay.ts` turns the result into the hop.
+ */
+export function relayTarget(pathname: string): { label: string; path: string } | null {
+  const [label, ...rest] = pathname.split("/").slice(1);
+  if (!label || rest.length === 0 || !RELAY_LABEL.test(label)) return null;
+  const path = `/${rest.join("/")}`;
+  if (path === "/mcp" || path.startsWith("/.well-known/") || path.startsWith("/oauth/")) return { label, path };
+  return null;
+}
+
 export function isCloudRoute(method: string, pathname: string): boolean {
-  if (cloudRoutes.some((route) => route.method === method && route.path === pathname)) return true;
-  if (method === "POST" && REPO_PREVIEW.test(pathname)) return true;
-  if ((method === "GET" || method === "POST") && SERVICE_ROUTE.test(pathname)) return true;
-  return false;
+  return relayTarget(pathname) !== null || cloudRoutes.some((route) => route.method === method && route.path === pathname);
 }

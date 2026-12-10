@@ -30,11 +30,11 @@ type StorageScope = "db" | "account";
 type LatencyView = "p50" | "p95" | "p99";
 type Modal = { kind: "restore" } | { kind: "replication"; enable: boolean } | { kind: "undo"; bookmark: string };
 
-export function D1Pane({ resource, cloudOrigin, preview, productionTarget, onRefresh }: ServicePaneProps) {
+export function D1Pane({ resource, preview, productionTarget, onRefresh }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
   const [health, setHealth] = useState<D1Health | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [storage, setStorage] = useState<StorageScope>("db");
@@ -54,11 +54,11 @@ export function D1Pane({ resource, cloudOrigin, preview, productionTarget, onRef
     setModal(null);
     setUndoBookmark(null);
     setStorage("db");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -66,7 +66,7 @@ export function D1Pane({ resource, cloudOrigin, preview, productionTarget, onRef
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectD1Health(cloudOrigin, resourceId, controller.signal)
+    void connectD1Health(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -84,7 +84,7 @@ export function D1Pane({ resource, cloudOrigin, preview, productionTarget, onRef
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;
@@ -98,7 +98,7 @@ export function D1Pane({ resource, cloudOrigin, preview, productionTarget, onRef
     setNotice("");
     setReplication(mode);
     try {
-      const result = await connectD1Replication(cloudOrigin, resourceId, mode);
+      const result = await connectD1Replication(resourceId, mode);
       setReplication(result.mode);
       setModal(null);
     } catch (reason: unknown) {
@@ -114,7 +114,7 @@ export function D1Pane({ resource, cloudOrigin, preview, productionTarget, onRef
     setBusy(true);
     setModalNotice("");
     try {
-      const result = await connectD1Restore(cloudOrigin, resourceId, next);
+      const result = await connectD1Restore(resourceId, next);
       setUndoBookmark(result.previousBookmark);
       setModal(null);
       setNotice(result.previousBookmark ? "Database restored. You can undo this restore from Settings." : "Database restored.");

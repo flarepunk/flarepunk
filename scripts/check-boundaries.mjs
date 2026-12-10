@@ -1,31 +1,34 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  cloudConfigProblems,
+  cloudForbiddenNeedles,
+  cloudStatelessDbNeedle,
+  cloudStatelessPaths,
+  cloudTableProblems,
+  dashboardLocalStorage,
+  dashboardSessionStorage,
+  projectTableInsert,
+  runtimeCfApiTokenExempt,
+  runtimeSealExempt,
+  runtimeTokenLog,
+  runtimeTokenNeedles,
+  runtimeTokenPaths,
+} from "./boundary-rules.mjs";
 
 // A needle is a string, or { needle, exemptPaths } to skip paths containing any of those prefixes.
-// The MCP authorization server owns `access_tokens`, `project_resources` and `project_previews`; `.wrangler/` is build output.
-// project-crypto.ts names the columns it seals; seal-legacy.ts rewrites them; privacy.test.ts asserts on them.
-// dashboard-projects.ts deletes a Project's rows in these tables when the dashboard removes the Project (its test checks that).
-const mcpScoped = [
-  "apps/cloud/src/mcp/",
-  "apps/cloud/src/retention.ts",
-  "apps/cloud/src/project-crypto.ts",
-  "apps/cloud/src/seal-legacy.ts",
-  "apps/cloud/src/privacy.test.ts",
-  "apps/cloud/src/dashboard-projects.ts",
-  "apps/cloud/src/dashboard-projects.test.ts",
-  ".wrangler/",
-];
-const accessTokens = { needle: "access_tokens", exemptPaths: mcpScoped };
-const projectResources = { needle: "project_resources", exemptPaths: mcpScoped };
-const projectPreviews = { needle: "project_previews", exemptPaths: mcpScoped };
-
-// The dashboard may use sessionStorage only for the "fp-first-run" UI flag (no tokens, no ids). Any other key fails.
-const sessionStorageOther = { pattern: /sessionStorage\.(?!(getItem|setItem|removeItem)\("fp-first-run")/, label: "sessionStorage (only the fp-first-run flag is allowed)" };
-
+// The dashboard may keep the first-run flag and an in-flight PKCE sign-in in sessionStorage, and its backend URL in
+// localStorage (rules in boundary-rules.mjs, with the reason). Any other key or storage API fails.
+// The runtime holds the grant: no browser storage, and `CF_API_TOKEN` only in the self-hosted modules.
+// `BOOTSTRAP_TOKEN` on the cloud Worker is covered by cloudForbiddenNeedles below.
+const runtimeCfApiToken = { needle: "CF_API_TOKEN", exemptPaths: runtimeCfApiTokenExempt };
 const roots = [
-  ["apps/dashboard", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", "localStorage", sessionStorageOther]],
-  ["apps/cloud", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", projectResources, projectPreviews, accessTokens]],
-  ["apps/connect", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", "refresh_token", "localStorage"]],
+  ["apps/dashboard", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", dashboardLocalStorage, dashboardSessionStorage]],
+  ["apps/cloud", ["CF_API_TOKEN"]],
+  ["apps/runtime", [runtimeCfApiToken, "localStorage", "sessionStorage"]],
+  // The MCP Worker is a front door: no token of its own, no storage, no browser storage in its source.
+  ["apps/mcp", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", "localStorage", "sessionStorage"]],
 ];
 
 function files(dir) {
@@ -56,14 +59,9 @@ for (const [dir, needles] of roots) {
   }
 }
 
-// One path to Cloudflare tokens: only these modules may refresh a Connection token or call the token endpoint.
-// oauth.ts performs the Cloudflare authorization-code exchange against the same URL; tests assert on both.
-const tokenPathAllowlist = [
-  "apps/cloud/src/mcp/cf-token.ts",
-  "apps/cloud/src/mcp/connection-tokens.ts",
-  "apps/cloud/src/mcp/oauth.ts",
-  "apps/cloud/src/connect.ts",
-];
+// One path to Cloudflare tokens on the cloud Worker: the stateless provisioner's public-client PKCE exchange. It sends
+// client_id and no secret, and the tokens it gets live only inside the browser-held sealed continuation.
+const tokenPathAllowlist = ["apps/cloud/src/provisioner/oauth.ts"];
 for (const path of files("apps/cloud/src")) {
   if (tokenPathAllowlist.includes(path) || path.endsWith(".test.ts")) continue;
   const text = readFileSync(path, "utf8");
@@ -72,13 +70,18 @@ for (const path of files("apps/cloud/src")) {
   }
 }
 
-const cloudSql = readFileSync("packages/core/migrations/cloud/0001_init.sql", "utf8");
-for (const needle of ["cloudflare", "api_token", "project_resources", "access_tokens"]) {
-  if (cloudSql.toLowerCase().includes(needle)) failures.push(`cloud migration contains ${needle}`);
+// One path to Cloudflare tokens in the runtime too: only the grant refresh and the returning sign-in may reach the
+// token endpoint (list in boundary-rules.mjs).
+for (const path of files("apps/runtime/src")) {
+  if (path.endsWith(".test.ts") || runtimeTokenPaths.includes(path)) continue;
+  const text = readFileSync(path, "utf8");
+  for (const needle of runtimeTokenNeedles) {
+    if (text.includes(needle)) failures.push(`${path} reaches for Cloudflare tokens via ${needle}`);
+  }
 }
 
-// Every cloud migration: no plaintext credential or customer-data columns. Tokens are hashed (`*_hash`) or sealed (`*_enc`,
-// or connections.refresh_token, sealed per session since 0024). Record contents (rows, values, objects) never get a column.
+// Every cloud migration: no plaintext credential or customer-data columns. Tokens are hashed (`*_hash`) or sealed (`*_enc`).
+// Record contents (rows, values, objects) never get a column. The operator allowlist below covers which tables may exist.
 const migrationDir = "packages/core/migrations/cloud";
 const forbiddenColumns = [/\bapi_token\b/i, /\baccess_token\s+TEXT/i, /\b(row|cell|kv_value|object_body|query_result)s?_json\b/i, /\bsecret_value\b/i];
 for (const name of readdirSync(migrationDir).filter((file) => file.endsWith(".sql")).sort()) {
@@ -88,30 +91,63 @@ for (const name of readdirSync(migrationDir).filter((file) => file.endsWith(".sq
   }
 }
 
-// Session-sealed columns: every bound refresh token and every stored infra document goes through sealForSession.
-// A plaintext write would show up as a bare `refreshToken`/`rotated` bind or a bare JSON.stringify(document) bind.
-const sealedChecks = [
-  ["apps/cloud/src/connect.ts", /\.bind\(\s*(refreshToken|rotated)\b/],
-  ["apps/cloud/src/infra-cache.ts", /,\s*JSON\.stringify\(document\)\)\s*\n?\s*\.run/],
-];
-for (const [path, pattern] of sealedChecks) {
-  if (pattern.test(readFileSync(path, "utf8"))) failures.push(`${path} writes a sealed column without sealForSession`);
+// The cloud Worker is stateless (rules in boundary-rules.mjs): one D1 binding holding operator tables only, no KV, R2,
+// queue or Durable Object, and no invocation logs. Checked on the configs that ship, not on the gitignored local one.
+for (const path of ["apps/cloud/wrangler.json", "apps/cloud/wrangler.production.example.json"]) {
+  for (const problem of cloudConfigProblems(JSON.parse(readFileSync(path, "utf8")))) failures.push(`${path} ${problem}`);
 }
 
-// Project-level fields (project-crypto.ts): every INSERT into these tables binds sealed values. A writer outside the
-// files that import sealField would be writing plaintext.
-const projectTables = /INSERT (OR IGNORE )?INTO (projects|project_resources|project_previews|project_repos|activity)\b/;
+// Replay every cloud migration into in-memory SQLite (Node's built-in driver: the same engine D1 runs, with foreign
+// keys on as D1 has them) and assert the tables that are left are a subset of the operator allowlist.
+const cloudReplay = new DatabaseSync(":memory:");
+cloudReplay.exec("PRAGMA foreign_keys = ON");
+for (const name of readdirSync(migrationDir).filter((file) => file.endsWith(".sql")).sort()) {
+  cloudReplay.exec(readFileSync(join(migrationDir, name), "utf8"));
+}
+const cloudTablesLeft = cloudReplay
+  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+  .all()
+  .map((row) => row.name);
+for (const table of cloudTableProblems(cloudTablesLeft)) failures.push(`${migrationDir} leaves the non-operator table ${table}`);
+cloudReplay.close();
+
+// No runtime key material, no client secret, and no storage access from the provisioner or the relay (lists in
+// boundary-rules.mjs).
 for (const path of files("apps/cloud/src")) {
-  if (path.endsWith(".test.ts") || path.includes(".wrangler")) continue;
+  if (path.endsWith(".test.ts")) continue;
   const text = readFileSync(path, "utf8");
-  if (projectTables.test(text) && !text.includes("sealField") && !text.includes("sealProjectFields")) {
+  for (const needle of cloudForbiddenNeedles) {
+    if (text.includes(needle)) failures.push(`${path} contains ${needle} (the cloud Worker holds no key material)`);
+  }
+  if (cloudStatelessPaths.some((prefix) => path.startsWith(prefix)) && text.includes(cloudStatelessDbNeedle)) {
+    failures.push(
+      `${path} references ${cloudStatelessDbNeedle} (the provisioner and the relay write nothing to this Worker's storage)`,
+    );
+  }
+}
+
+// Project-level fields: every INSERT into these tables binds sealed values. A writer outside the files that import
+// sealField would be writing plaintext. The runtime writes them through the ported connect modules; the one exemption
+// (boundary-rules.mjs) is the /v1 operation set the CLI uses. The cloud Worker no longer touches these tables; the scan
+// keeps covering it so a reintroduced writer cannot slip through.
+for (const path of [...files("apps/cloud/src"), ...files("apps/runtime/src")]) {
+  if (path.endsWith(".test.ts") || path.includes(".wrangler")) continue;
+  if (runtimeSealExempt.includes(path)) continue;
+  const text = readFileSync(path, "utf8");
+  if (projectTableInsert.test(text) && !text.includes("sealField") && !text.includes("sealProjectFields")) {
     failures.push(`${path} writes project-level rows without sealField`);
   }
 }
 
+// No runtime log line may mention a credential-shaped value (rule and its limits in boundary-rules.mjs).
+for (const path of files("apps/runtime/src")) {
+  if (path.endsWith(".test.ts")) continue;
+  if (runtimeTokenLog.pattern.test(readFileSync(path, "utf8"))) failures.push(`${path} logs ${runtimeTokenLog.label}`);
+}
+
 // Operator-specific settings never get committed: only example.* emails and example/placeholder workers.dev
 // subdomains in wrangler configs, source and scripts. Real values go in .dev.vars, Worker secrets or deploy config.
-const operatorRoots = ["apps/cloud", "apps/connect", "apps/runtime", "apps/dashboard/src", "apps/dashboard/index.html", "packages", "scripts"];
+const operatorRoots = ["apps/cloud", "apps/runtime", "apps/mcp", "apps/dashboard/src", "apps/dashboard/index.html", "packages", "scripts"];
 const emailPattern = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g;
 // Reserved (RFC 2606) and obviously fake test domains are fine; anything else looks like a real inbox.
 const allowedEmailDomain = /@(([a-z0-9-]+\.)*(example\.(com|org|net)|test|invalid|localhost)|x\.com|b\.co|users\.noreply\.github\.com)$/i;

@@ -18,14 +18,13 @@
     "typecheck": "pnpm -r typecheck",
     "check": "node scripts/check-boundaries.mjs && pnpm generate && pnpm typecheck",
     "test": "node scripts/test.mjs",
-    "dev": "pnpm --parallel --filter flarepunk-cloud --filter flarepunk-connect --filter flarepunk-dashboard dev",
-    "dev:connect": "pnpm --filter flarepunk-connect dev",
+    "dev": "pnpm --parallel --filter flarepunk-cloud --filter flarepunk-runtime --filter flarepunk-dashboard dev",
     "dev:dashboard": "pnpm --filter flarepunk-dashboard dev",
     "dev:runtime": "pnpm --filter flarepunk-runtime dev",
+    "dev:mcp": "pnpm --filter flarepunk-mcp dev",
     "dev:cloud": "pnpm --filter flarepunk-cloud dev",
     "deploy:cloud": "pnpm --filter flarepunk-cloud run migrate:production && pnpm --filter flarepunk-cloud run deploy",
-    "deploy:connect": "pnpm --filter flarepunk-connect run deploy",
     "deploy:dashboard": "pnpm --filter flarepunk-dashboard run deploy",
-    "deploy:production": "pnpm deploy:cloud && pnpm deploy:connect && pnpm deploy:dashboard"
+    "deploy:production": "pnpm deploy:cloud && pnpm deploy:dashboard"
   }
 }

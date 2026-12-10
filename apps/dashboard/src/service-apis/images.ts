@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type ImagesAccess = "public" | "signed";
 
@@ -28,19 +28,10 @@ export type ImagesHealth = {
   keys: ImagesKey[] | null;
 };
 
-export async function connectImagesHealth(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<ImagesHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/images`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as ImagesHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectImagesHealth(id: string, signal?: AbortSignal): Promise<ImagesHealth> {
+  return connectPost<ImagesHealth>("/connect/services/images", { action: "health", id }, signal);
 }
 
-export function connectImagesFlexible(cloudOrigin: string, id: string, enabled: boolean): Promise<{ flexibleVariants: boolean }> {
-  return cloudPost(cloudOrigin, "/cloud/v1/connect/services/images", { action: "flexible_variants", id, enabled });
+export function connectImagesFlexible(id: string, enabled: boolean): Promise<{ flexibleVariants: boolean }> {
+  return connectPost("/connect/services/images", { action: "flexible_variants", id, enabled });
 }

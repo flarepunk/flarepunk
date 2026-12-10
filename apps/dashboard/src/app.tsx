@@ -4,20 +4,21 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { entitledPacks } from "./api.ts";
 import { loadConfig, type DashboardConfig } from "./config.ts";
-import { cloudflareName, connectArchitecture, connectArchitectureLive, connectCloudProjects, connectCreateProject, connectDeleteProject, connectDisconnect, connectOrgs, connectSelect, connectSetActiveOrg, connectStatus, connectUpdateProject, connectWorkers, type ArchitectureLive, type ConnectStatus, type OrgSummary } from "./connect-api.ts";
+import { cloudflareName, connectArchitecture, connectArchitectureLive, connectCloudProjects, connectCreateProject, connectDeleteProject, connectDisconnect, connectSelect, connectStatus, connectUpdateProject, connectWorkers, type ArchitectureLive, type ConnectStatus } from "./connect-api.ts";
 import type { OverviewModel } from "./screens/overview/model.ts";
 import { jumpItems, searchWithSelection, type CanvasSelection } from "./screens/overview/selection.ts";
 import { enabledPacks } from "./packs/registry.ts";
-import { cloudProjectOptions, emptyMemory, iconSrc, isWorkerMissing, memoryFromSession, rememberIcon, resumeTarget, workerFor, type ProjectMemory } from "./project-memory.ts";
+import { cloudProjectOptions, emptyMemory, isWorkerMissing, memoryFromSession, rememberIcon, resumeTarget, workerFor, type ProjectMemory } from "./project-memory.ts";
+import { iconMedia } from "./authorized-media.ts";
 import { LiveProvider } from "./live/live-context.tsx";
 import { Activity } from "./screens/activity.tsx";
 import { Ai } from "./screens/ai.tsx";
 import { Code } from "./screens/code/code.tsx";
 import { Connect, type ConnectMode } from "./screens/connect.tsx";
+import { Callback } from "./screens/callback.tsx";
 import { Start } from "./screens/start/start.tsx";
 import { OAuthDone } from "./screens/start/oauth-done.tsx";
-import { Invite } from "./screens/invite.tsx";
-import { takeInviteToken } from "./screens/invite-token.ts";
+import { OAuthConsent } from "./screens/oauth-consent.tsx";
 import { Organization } from "./screens/organization.tsx";
 
 import { Database } from "./screens/database.tsx";
@@ -33,24 +34,13 @@ import { Shell } from "./shell/shell.tsx";
 import { SupportModal } from "./shell/support-modal.tsx";
 import { MissingWorkerModal } from "./shell/missing-worker-modal.tsx";
 import type { FeedbackKind } from "./connect-api.ts";
+import { RECONNECT_EVENT, hasRuntime } from "./service-apis/transport.ts";
 import { applyAppearance, readMode, type ColorMode } from "./theme.ts";
 
 // Blocked until the 6B members gate passes (2026-11-30); also un-hide the menu item in shell/user-menu.tsx.
 const ORGANIZATION_ENABLED = false;
 
 const HEALTH_CACHE_MS = 120_000;
-
-/** The invite token from the first `/invite` URL. Memory only; the fragment is removed from the address bar. */
-let capturedInvite: { token: string | null } | null = null;
-function captureInviteToken(): string | null {
-  if (capturedInvite) return capturedInvite.token;
-  const token =
-    window.location.pathname === "/invite"
-      ? takeInviteToken(window.location, (url) => window.history.replaceState(null, "", url))
-      : null;
-  capturedInvite = { token };
-  return token;
-}
 
 type ScriptCache = { map: OverviewModel; live: ArchitectureLive | null; liveNotice: string; at: number };
 
@@ -77,9 +67,6 @@ export function App() {
   const [feedback, setFeedback] = useState<FeedbackKind | null>(null);
   // Selected project whose primary Worker is gone from Cloudflare.
   const [missing, setMissing] = useState<{ projectId: string; worker: string } | null>(null);
-  const [inviteToken, setInviteToken] = useState<string | null>(captureInviteToken);
-  const [orgs, setOrgs] = useState<OrgSummary[]>([]);
-  const [orgTick, setOrgTick] = useState(0);
   const loadedScript = useRef("");
   const switchGen = useRef(0);
   // Project picked in the switcher whose Worker select is still in flight; shown as current right away.
@@ -180,7 +167,7 @@ export function App() {
   async function selectWorkerFor(id: string, script: string | null) {
     if (!config) return;
     const gen = ++switchGen.current;
-    await connectSelect(config.cloudOrigin, script);
+    await connectSelect(script);
     if (gen !== switchGen.current) return;
     if (id !== projectIdRef.current) closeInspector();
     setProjectId(id);
@@ -217,6 +204,15 @@ export function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // The runtime answered 401 reconnect_required (transport.ts): sign in again on /connect.
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
+    const onReconnect = () => goRef.current("/connect");
+    window.addEventListener(RECONNECT_EVENT, onReconnect);
+    return () => window.removeEventListener(RECONNECT_EVENT, onReconnect);
+  }, []);
+
   useEffect(() => {
     void loadConfig().then(async (next) => {
       setConfig(next);
@@ -236,7 +232,7 @@ export function App() {
     }
     const controller = new AbortController();
     setProjectsReady(false);
-    void connectCloudProjects(config.cloudOrigin, controller.signal)
+    void connectCloudProjects(controller.signal)
       .then((listed) => {
         if (controller.signal.aborted) return;
         const options = cloudProjectOptions(listed);
@@ -253,10 +249,16 @@ export function App() {
     return () => controller.abort();
   }, [config, connection?.status, connection?.org?.id, connectionResolved]);
 
+  // The connection lives in the user's runtime, so there is nothing to ask before one is stored: signed out until then.
   useEffect(() => {
     if (!config) return;
+    if (!hasRuntime()) {
+      setConnection({ status: "disconnected" });
+      setConnectionResolved(true);
+      return;
+    }
     let cancelled = false;
-    void connectStatus(config.cloudOrigin)
+    void connectStatus()
       .then((next) => {
         if (!cancelled) setConnection(next);
       })
@@ -271,21 +273,6 @@ export function App() {
     };
   }, [config]);
 
-  const signedIn = connection?.status === "connected";
-  useEffect(() => {
-    if (!config || !signedIn) {
-      setOrgs([]);
-      return;
-    }
-    const controller = new AbortController();
-    connectOrgs(config.cloudOrigin, controller.signal)
-      .then(setOrgs)
-      .catch(() => {
-        if (!controller.signal.aborted) setOrgs([]);
-      });
-    return () => controller.abort();
-  }, [config, signedIn, connection?.org?.id, orgTick]);
-
   useEffect(() => {
     if (connection?.status !== "connected") {
       restored.current = false;
@@ -297,7 +284,6 @@ export function App() {
     }
     if (restored.current || !projectsReady || !connectionResolved || launching || !config) return;
     restored.current = true;
-    const cloudOrigin = config.cloudOrigin;
     const currentScript = connection.scriptName;
     void (async () => {
       try {
@@ -310,7 +296,7 @@ export function App() {
       closeInspector();
       let available: string[] | null = null;
       try {
-        available = (await connectWorkers(cloudOrigin)).map((row) => row.name);
+        available = (await connectWorkers()).map((row) => row.name);
       } catch {
         available = null;
       }
@@ -408,7 +394,7 @@ export function App() {
       worker_not_selected: "Choose a Worker on the Connect screen.",
     };
 
-    void connectArchitecture(config.cloudOrigin)
+    void connectArchitecture()
       .then((next) => {
         if (cancelled) return;
         const prev = cacheRef.current.get(script);
@@ -433,7 +419,7 @@ export function App() {
         if (!cancelled && !superseded()) setMapLoading(false);
       });
 
-    void connectArchitectureLive(config.cloudOrigin)
+    void connectArchitectureLive()
       .then((next) => {
         if (cancelled) return;
         const prev = cacheRef.current.get(script);
@@ -467,7 +453,7 @@ export function App() {
         : item.id === projectId
           ? scriptName || memory.icons[item.id] || workerFor(item, memory.workers)
           : memory.icons[item.id] ?? null;
-    return { ...item, icon: iconSrc(config?.connectOrigin, script) };
+    return { ...item, icon: iconMedia(script) };
   });
   // Until the saved project is restored, don't show the newest project as if it were selected.
   const restoring = connection?.status === "connected" && projects.length > 0 && !projectId && !restoreDone;
@@ -495,8 +481,8 @@ export function App() {
     if (!config) throw new Error("not_connected");
     const existing = projects.find((item) => item.workers.includes(name)) ?? projects.find((item) => item.name === name);
     const project = existing
-      ? await connectUpdateProject(config.cloudOrigin, { id: existing.id, primary_script: name })
-      : await connectCreateProject(config.cloudOrigin, { name: await freeProjectName(name), primary_script: name });
+      ? await connectUpdateProject({ id: existing.id, primary_script: name })
+      : await connectCreateProject({ name: await freeProjectName(name), primary_script: name });
     upsertProject({ id: project.id, name: project.name, workers: project.primary_script ? [project.primary_script] : [] });
     setProjectId(project.id);
     remember(project.id, name);
@@ -505,7 +491,7 @@ export function App() {
   /** A hosted Project has one primary Worker; setting it replaces the previous one. */
   async function setPrimaryWorker(id: string, name: string | null) {
     if (!config) throw new Error("not_connected");
-    const project = await connectUpdateProject(config.cloudOrigin, { id, primary_script: name });
+    const project = await connectUpdateProject({ id, primary_script: name });
     setProjects((current) => current.map((item) => (item.id === id ? { ...item, workers: project.primary_script ? [project.primary_script] : [] } : item)));
     remember(id, name);
   }
@@ -531,7 +517,7 @@ export function App() {
 
   async function createProjectFromWorker(name: string) {
     if (!config) throw new Error("not_connected");
-    const project = await connectCreateProject(config.cloudOrigin, { name: await freeProjectName(name), primary_script: name });
+    const project = await connectCreateProject({ name: await freeProjectName(name), primary_script: name });
     upsertProject({ id: project.id, name: project.name, workers: project.primary_script ? [project.primary_script] : [] });
     setProjectId(project.id);
     remember(project.id, name);
@@ -540,7 +526,7 @@ export function App() {
   async function deleteCurrentProject() {
     if (!config || !projectId) throw new Error("not_found");
     const id = projectId;
-    await connectDeleteProject(config.cloudOrigin, id);
+    await connectDeleteProject(id);
     setMissing((current) => (current?.projectId === id ? null : current));
     const remaining = projects.filter((item) => item.id !== id);
     setProjects(remaining);
@@ -593,7 +579,7 @@ export function App() {
   function refetchGraph(script: string) {
     if (!config || loadedScript.current !== script) return;
     cacheRef.current.delete(script);
-    void connectArchitecture(config.cloudOrigin, undefined, true)
+    void connectArchitecture(undefined, true)
       .then((next) => {
         if (loadedScript.current !== script) return;
         setMapModel(next);
@@ -603,32 +589,55 @@ export function App() {
       .catch(() => {});
   }
 
-  /** The active org changed on the server: reload status (and with it the stream) and the org list. */
-  async function refreshOrg() {
+  /** The runtime cleared the selected Worker: drop its cached map and its Project link. */
+  function onWorkerCleared() {
+    const script = connection?.scriptName;
+    if (script) cacheRef.current.delete(script);
+    if (projectId && script) void setPrimaryWorker(projectId, null).catch(() => {});
+    setConnection((current) => (current ? { ...current, status: "connected", scriptName: null } : { status: "connected" }));
+    setMapModel(null);
+    setMapLoading(false);
+    setMapNotice("");
+    setLive(null);
+    setLiveLoading(false);
+    setLiveNotice("");
+  }
+
+  /** A Worker was picked on /connect: it becomes the project's primary Worker and the dashboard opens on it. */
+  function onWorkerSelected(name: string, selected?: { map: OverviewModel; live: ArchitectureLive | null; liveNotice: string }) {
+    const id = projectId || project?.id || "";
+    if (id) remember(id, name);
+    setConnection({
+      status: "connected",
+      scriptName: name,
+      accountId: connection?.accountId,
+      accountName: connection?.accountName,
+      zoneName: connection?.zoneName,
+      email: connection?.email,
+      org: connection?.org,
+    });
+    if (selected) {
+      loadedScript.current = name;
+      cacheRef.current.set(name, { map: selected.map, live: selected.live, liveNotice: selected.liveNotice, at: Date.now() });
+      setMapModel(selected.map);
+      setMapLoading(false);
+      setMapNotice("");
+      setLive(selected.live);
+      setLiveLoading(false);
+      setLiveNotice(selected.liveNotice);
+    }
+    go("/");
+  }
+
+  /** A screen changed the account on the runtime: reload status (and with it the stream). */
+  async function refreshStatus() {
     if (!config) return;
     cacheRef.current.clear();
     try {
-      setConnection(await connectStatus(config.cloudOrigin));
+      setConnection(await connectStatus());
     } catch {
       /* the next status read corrects it */
     }
-    setOrgTick((count) => count + 1);
-  }
-
-  async function switchOrg(orgId: string) {
-    if (!config) return;
-    try {
-      await connectSetActiveOrg(config.cloudOrigin, orgId);
-    } catch {
-      /* the refresh below shows the org the server really has */
-    }
-    await refreshOrg();
-  }
-
-  function leaveInvite() {
-    setInviteToken(null);
-    capturedInvite = { token: null };
-    go("/");
   }
 
   function clearCloudflare() {
@@ -645,7 +654,7 @@ export function App() {
 
   async function logout() {
     if (!config) return;
-    await connectDisconnect(config.cloudOrigin);
+    await connectDisconnect();
     cacheRef.current.clear();
     clearCloudflare();
     setLaunching(false);
@@ -719,8 +728,12 @@ export function App() {
     if (path === "/agent") go("/ai");
   }, [path]);
 
-  const inviting = inviteToken !== null || path === "/invite";
-  const showStart = Boolean(config) && connectionResolved && (connection?.status !== "connected" || (!inviting && (firstRun || launching || pendingHome)));
+  // Signed out, /connect is the whole app: it signs in, and provisions a runtime on first connect. Every other path
+  // shows the splash with its Connect button. Signed in, the shell owns every screen, and the splash only comes back
+  // while a launch or a project restore is in flight.
+  const needsSignIn = connection?.status !== "connected";
+  const showStart =
+    Boolean(config) && connectionResolved && (needsSignIn ? path !== "/connect" : firstRun || launching || pendingHome);
 
   function holdFirstRun(next: boolean) {
     setFirstRun(next);
@@ -737,7 +750,6 @@ export function App() {
     <NavigateProvider go={go}>
     <LiveProvider
       enabled={connection?.status === "connected" && Boolean(config?.cloudOrigin)}
-      cloudOrigin={config?.cloudOrigin ?? ""}
       orgId={connection?.org?.id ?? null}
       selectedScript={connection?.scriptName || null}
       selectedPreviewOnly={mapModel?.previewOnly === true}
@@ -746,13 +758,38 @@ export function App() {
       onPreviewList={() => setPreviewListTick((count) => count + 1)}
       onGraph={refetchGraph}
     >
-      {path === "/oauth/done" ? (
+      {path === "/callback" ? (
+        config ? (
+          <Callback
+            config={config}
+            onDone={(href) => {
+              // The sign-in just stored the backend URL and the bearer, so the connection the app booted with is stale.
+              void refreshStatus();
+              go(href ?? "/");
+            }}
+          />
+        ) : (
+          <div className="fp-start" />
+        )
+      ) : path === "/oauth/consent" ? (
+        <OAuthConsent />
+      ) : path === "/oauth/done" ? (
         <OAuthDone />
       ) : !config || !connectionResolved ? (
         <div className="fp-start" />
+      ) : needsSignIn && path === "/connect" ? (
+        // Sign-in and first connect: no shell, because there is no Project or Worker to show yet.
+        <div className="mx-auto flex min-h-svh w-full max-w-[560px] flex-col justify-center px-4 py-10">
+          <Connect
+            projectName=""
+            mode="grant"
+            ensureProject={ensureProject}
+            onWorkerCleared={onWorkerCleared}
+            onSelected={onWorkerSelected}
+          />
+        </div>
       ) : showStart ? (
         <Start
-          cloudOrigin={config.cloudOrigin}
           docsUrl={config.docsUrl}
           repoUrl={config.repoUrl}
           status={connection}
@@ -760,7 +797,6 @@ export function App() {
           launching={launching}
           resuming={pendingHome}
           ensureProject={ensureProject}
-          onStatus={setConnection}
           onHold={holdFirstRun}
           onGranted={() => {}}
           onLogout={() => {
@@ -803,8 +839,8 @@ export function App() {
         members={[]}
         userName={cloudflareName(connection)}
         services={jumpItems(mapModel?.workers ?? [], mapModel?.routes ?? [])}
-        orgs={orgs}
-        onOrg={(id) => void switchOrg(id)}
+        // One installation is one owner: the runtime serves no orgs, so there is nothing to switch between.
+        orgs={[]}
         onOrganization={() => go("/organization")}
         onProject={onProject}
         onIcon={onProjectIcon}
@@ -823,19 +859,7 @@ export function App() {
           go(`/${next}`);
         }}
       >
-        {inviting && config ? (
-          <Invite
-            cloudOrigin={config.cloudOrigin}
-            token={inviteToken}
-            onCancel={leaveInvite}
-            onJoined={() => {
-              setInviteToken(null);
-              capturedInvite = { token: null };
-              void refreshOrg();
-              go("/");
-            }}
-          />
-        ) : path === "/" ? (
+        {path === "/" ? (
           <Overview
             resolved={connectionResolved}
             map={mapModel}
@@ -844,8 +868,6 @@ export function App() {
             live={live}
             liveLoading={liveLoading}
             liveNotice={liveNotice}
-            previewHref={config ? `${config.connectOrigin.replace(/\/$/, "")}/connect/v1/preview` : ""}
-            cloudOrigin={config?.cloudOrigin ?? ""}
             accountId={connection?.accountId ?? ""}
             previewListTick={previewListTick}
             search={search}
@@ -875,66 +897,27 @@ export function App() {
           />
         ) : !config || !ready ? null : path === "/connect" ? (
           <Connect
-            cloudOrigin={config.cloudOrigin}
             projectName={connectMode === "bootstrap" ? "" : project?.name ?? ""}
             mode={connectMode}
             ensureProject={ensureProject}
-            onWorkerCleared={() => {
-              const script = connection?.scriptName;
-              if (script) cacheRef.current.delete(script);
-              if (projectId && script) void setPrimaryWorker(projectId, null).catch(() => {});
-              setConnection((current) =>
-                current ? { ...current, status: "connected", scriptName: null } : { status: "connected" },
-              );
-              setMapModel(null);
-              setMapLoading(false);
-              setMapNotice("");
-              setLive(null);
-              setLiveLoading(false);
-              setLiveNotice("");
-            }}
-            onSelected={(name, selected) => {
-              const id = projectId || project?.id || "";
-              if (id) remember(id, name);
-              setConnection({
-                status: "connected",
-                scriptName: name,
-                accountId: connection?.accountId,
-                accountName: connection?.accountName,
-                zoneName: connection?.zoneName,
-                email: connection?.email,
-                org: connection?.org,
-              });
-              if (selected) {
-                loadedScript.current = name;
-                cacheRef.current.set(name, { map: selected.map, live: selected.live, liveNotice: selected.liveNotice, at: Date.now() });
-                setMapModel(selected.map);
-                setMapLoading(false);
-                setMapNotice("");
-                setLive(selected.live);
-                setLiveLoading(false);
-                setLiveNotice(selected.liveNotice);
-              }
-              go("/");
-            }}
+            onWorkerCleared={onWorkerCleared}
+            onSelected={onWorkerSelected}
           />
         ) : ORGANIZATION_ENABLED && path === "/organization" ? (
           <Organization
-            cloudOrigin={config.cloudOrigin}
             org={connection?.org ?? null}
             accountEmail={connection?.email ?? ""}
-            onChanged={() => void refreshOrg()}
+            onChanged={() => void refreshStatus()}
             onLeft={() => {
-              void refreshOrg();
+              void refreshStatus();
               go("/");
             }}
           />
         ) : path === "/activity" ? (
-          <Activity cloudOrigin={config?.cloudOrigin ?? ""} />
+          <Activity />
         ) : path === "/new" ? (
           connection?.status === "connected" ? (
             <NewProject
-              cloudOrigin={config.cloudOrigin}
               status={connection}
               takenWorkers={[...new Set(shownProjects.flatMap((item) => item.workers))]}
               ensureProject={createProjectFromWorker}
@@ -957,7 +940,6 @@ export function App() {
           )
         ) : path === "/settings" ? (
           <Settings
-            cloudOrigin={config.cloudOrigin}
             project={projects.find((item) => item.id === projectId) ?? null}
             workerName={scriptName}
             onChangeWorker={() => go("/connect")}
@@ -972,7 +954,6 @@ export function App() {
             path={path}
             search={search}
             go={go}
-            cloudOrigin={config.cloudOrigin}
             connection={connection}
             connectionResolved={connectionResolved}
           />
@@ -990,7 +971,6 @@ export function App() {
       {missing && config && missing.projectId === projectId && !showStart ? (
         <MissingWorkerModal
           key={`${missing.projectId}:${missing.worker}`}
-          cloudOrigin={config.cloudOrigin}
           projectName={projects.find((item) => item.id === missing.projectId)?.name ?? ""}
           missingWorker={missing.worker}
           takenWorkers={[...new Set(projects.filter((item) => item.id !== missing.projectId).flatMap((item) => item.workers))]}
@@ -1009,21 +989,18 @@ function Screen({
   path,
   search,
   go,
-  cloudOrigin,
   connection,
   connectionResolved,
 }: {
   path: string;
   search: string;
   go: (href: string) => void;
-  cloudOrigin: string;
   connection: ConnectStatus | null;
   connectionResolved: boolean;
 }) {
   if (path === "/ai") {
     return (
       <Ai
-        cloudOrigin={cloudOrigin}
         resolved={connectionResolved}
         connected={connection?.status === "connected"}
         scriptName={connection?.scriptName || ""}
@@ -1031,7 +1008,7 @@ function Screen({
     );
   }
   if (path === "/agent") return null;
-  if (path === "/databases") return <Database cloudOrigin={cloudOrigin} />;
+  if (path === "/databases") return <Database />;
   if (path.startsWith("/databases/")) {
     const rest = path.slice("/databases/".length);
     const slash = rest.indexOf("/");
@@ -1039,18 +1016,18 @@ function Screen({
     const service = rest.slice(0, slash);
     const slug = decodeURIComponent(rest.slice(slash + 1));
     if ((service === "d1" || service === "kv" || service === "vectorize") && slug) {
-      return <Database cloudOrigin={cloudOrigin} service={service} slug={slug} />;
+      return <Database service={service} slug={slug} />;
     }
     return <Text>Not found.</Text>;
   }
   if (path === "/database") return null;
-  if (path === "/storage") return <Storage cloudOrigin={cloudOrigin} />;
+  if (path === "/storage") return <Storage />;
   if (path.startsWith("/storage/")) {
     const bucket = storageBucket(path);
-    if (bucket) return <Storage cloudOrigin={cloudOrigin} bucket={bucket} search={search} />;
+    if (bucket) return <Storage bucket={bucket} search={search} />;
     return <Text>Not found.</Text>;
   }
-  if (path === "/code") return <Code cloudOrigin={cloudOrigin} connection={connection} resolved={connectionResolved} />;
+  if (path === "/code") return <Code connection={connection} resolved={connectionResolved} />;
   if (path === "/queues" || path === "/logs") return <Placeholder path={path} />;
 
   return <Text>Not found.</Text>;

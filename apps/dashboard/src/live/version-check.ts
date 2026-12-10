@@ -1,5 +1,5 @@
 export const VERSION_THROTTLE_MS = 5 * 60_000;
-export const VERSION_INTERVAL_MS = 30 * 60_000;
+export const VERSION_INTERVAL_MS = 5 * 60_000;
 
 type Listener = () => void;
 type EventSource = { addEventListener(type: string, listener: Listener): void; removeEventListener(type: string, listener: Listener): void };
@@ -31,7 +31,7 @@ export async function fetchBuildVersion(): Promise<string | null> {
 }
 
 /**
- * Checks for a newer deploy on tab focus (at most every 5 min) and every 30 min while visible.
+ * Checks for a newer deploy on tab focus (at most every 5 min) and every 5 min while visible.
  * A different build id calls `onStale` once and stops all checking. Errors are ignored, never retried.
  */
 export function createVersionCheck(options: VersionCheckOptions): VersionCheck {

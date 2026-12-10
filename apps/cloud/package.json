@@ -5,10 +5,10 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "dev": "wrangler d1 migrations apply flarepunk-cloud --local && wrangler dev --port 8788 --inspector-port 9248",
+    "dev": "wrangler d1 migrations apply flarepunk-operator --local && wrangler dev --port 8788 --inspector-port 9248",
     "typecheck": "tsc --noEmit",
     "deploy": "wrangler deploy -c wrangler.production.json",
-    "migrate:production": "wrangler d1 migrations apply flarepunk-cloud --remote -c wrangler.production.json"
+    "migrate:production": "wrangler d1 migrations apply flarepunk-operator --remote -c wrangler.production.json"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251008.0",
@@ -16,6 +16,6 @@
     "wrangler": "^4.40.0"
   },
   "dependencies": {
-    "jsonc-parser": "^3.3.1"
+    "@flarepunk/core": "workspace:*"
   }
 }

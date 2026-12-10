@@ -1,4 +1,4 @@
-import { origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type HyperdriveConfig = {
   name: string;
@@ -47,23 +47,14 @@ export type HyperdrivePatch = {
   origin?: { host: string; port: number; database: string; user: string; password?: string; scheme?: string };
 };
 
-async function post<T>(cloudOrigin: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/hyperdrive`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+function post<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>("/connect/services/hyperdrive", body, signal);
 }
 
-export function connectHyperdriveHealth(cloudOrigin: string, id: string, signal?: AbortSignal): Promise<HyperdriveHealth> {
-  return post<HyperdriveHealth>(cloudOrigin, { action: "health", id }, signal);
+export function connectHyperdriveHealth(id: string, signal?: AbortSignal): Promise<HyperdriveHealth> {
+  return post<HyperdriveHealth>({ action: "health", id }, signal);
 }
 
-export function connectHyperdriveUpdate(cloudOrigin: string, id: string, patch: HyperdrivePatch): Promise<HyperdriveConfig> {
-  return post<HyperdriveConfig>(cloudOrigin, { action: "update", id, patch });
+export function connectHyperdriveUpdate(id: string, patch: HyperdrivePatch): Promise<HyperdriveConfig> {
+  return post<HyperdriveConfig>({ action: "update", id, patch });
 }

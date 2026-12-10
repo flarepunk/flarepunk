@@ -12,7 +12,6 @@ type Step = "choose" | "remove";
  * remove the project from Flarepunk. Cloudflare resources are never touched here.
  */
 export function MissingWorkerModal({
-  cloudOrigin,
   projectName,
   missingWorker,
   takenWorkers,
@@ -20,7 +19,6 @@ export function MissingWorkerModal({
   onRemove,
   onClose,
 }: {
-  cloudOrigin: string;
   projectName: string;
   missingWorker: string;
   // Workers already attached to other projects; not offered as a replacement.
@@ -46,7 +44,7 @@ export function MissingWorkerModal({
     const taken = new Set(takenKey ? takenKey.split("\0") : []);
     setWorkers(null);
     setListError("");
-    connectWorkers(cloudOrigin, controller.signal)
+    connectWorkers(controller.signal)
       .then((list) => {
         const open = list.filter((worker) => worker.name !== missingWorker && !taken.has(worker.name));
         setWorkers(open);
@@ -58,7 +56,7 @@ export function MissingWorkerModal({
         setListError("Could not load Workers from Cloudflare.");
       });
     return () => controller.abort();
-  }, [cloudOrigin, missingWorker, takenKey, listTick]);
+  }, [missingWorker, takenKey, listTick]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

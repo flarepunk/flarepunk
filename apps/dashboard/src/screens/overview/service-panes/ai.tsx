@@ -10,11 +10,11 @@ const CHART_SKELETON = [38, 46, 34, 52, 41, 58, 47, 63, 50, 44, 55, 68, 59, 49, 
 
 type Unit = "neurons" | "cost";
 
-export function AiPane({ resource, workers, cloudOrigin, accountId }: ServicePaneProps) {
+export function AiPane({ resource, workers, accountId }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
   const binding = resource.variable || resource.name;
   const [health, setHealth] = useState<AiHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [unit, setUnit] = useState<Unit>("neurons");
@@ -25,11 +25,11 @@ export function AiPane({ resource, workers, cloudOrigin, accountId }: ServicePan
     setHealth(null);
     setNotice("");
     setUnit("neurons");
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -37,7 +37,7 @@ export function AiPane({ resource, workers, cloudOrigin, accountId }: ServicePan
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectAiHealth(cloudOrigin, resourceId, controller.signal)
+    void connectAiHealth(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -54,10 +54,10 @@ export function AiPane({ resource, workers, cloudOrigin, accountId }: ServicePan
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
-  const configured = Boolean(cloudOrigin && resourceId);
+  const configured = Boolean(resourceId);
   const live = health;
   const usage = live?.status === "ok" ? live.last24h : null;
   const allowance = live?.allowance ?? { neuronsPerDay: 10_000, pricePer1k: 0.011 };

@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type EmailDnsKind = "MX" | "SPF" | "DKIM";
 export type EmailDnsState = "ok" | "missing" | "mismatch" | "unknown";
@@ -50,23 +50,13 @@ export type EmailHealth = {
 
 export type EmailSettingKey = "preview" | "drop_suppressed";
 
-export async function connectEmailHealth(cloudOrigin: string, id: string, domain: string, signal?: AbortSignal): Promise<EmailHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/email`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", id, domain: domain || undefined }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as EmailHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+export function connectEmailHealth(id: string, domain: string, signal?: AbortSignal): Promise<EmailHealth> {
+  return connectPost<EmailHealth>("/connect/services/email", { action: "health", id, domain: domain || undefined }, signal);
 }
 
 export function connectEmailSetting(
-  cloudOrigin: string,
   id: string,
   next: { zoneId: string; tag: string; key: EmailSettingKey; enabled: boolean },
 ): Promise<{ previewEnabled: boolean | null; dropSuppressedRecipients: boolean | null }> {
-  return cloudPost(cloudOrigin, "/cloud/v1/connect/services/email", { action: "setting", id, ...next });
+  return connectPost("/connect/services/email", { action: "setting", id, ...next });
 }

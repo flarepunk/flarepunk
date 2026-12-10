@@ -15,11 +15,9 @@ import type { Branch, RepoCandidate, RepoLatestCommit, RepoLink, RepoReadme, Rep
 import { Panel, Skeleton } from "../overview/parts.tsx";
 
 export function Code({
-  cloudOrigin,
   connection,
   resolved,
 }: {
-  cloudOrigin: string;
   connection: ConnectStatus | null;
   resolved: boolean;
 }) {
@@ -50,7 +48,7 @@ export function Code({
     const controller = new AbortController();
     setRepo(undefined);
     setNotice("");
-    void connectRepo(cloudOrigin, controller.signal)
+    void connectRepo(controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         setRepo(next);
@@ -62,12 +60,12 @@ export function Code({
         setNotice(notices[code] ?? "Could not load the linked repository.");
       });
     return () => controller.abort();
-  }, [cloudOrigin, connection?.status, resolved, scriptName]);
+  }, [connection?.status, resolved, scriptName]);
 
   useEffect(() => {
-    if (!cloudOrigin || repo !== null) return;
+    if (repo !== null) return;
     const controller = new AbortController();
-    void connectRepoCandidates(cloudOrigin, controller.signal)
+    void connectRepoCandidates(controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) setCandidates(next.candidates);
       })
@@ -75,19 +73,19 @@ export function Code({
         if (!controller.signal.aborted) setCandidates([]);
       });
     return () => controller.abort();
-  }, [cloudOrigin, repo]);
+  }, [repo]);
 
   useEffect(() => {
-    if (!cloudOrigin || !repo) {
+    if (!repo) {
       setBranches([]);
       setLatestCommit(null);
       setSync(null);
-      setWorkers(repo ? [repo.scriptName] : []);
+      setWorkers([]);
       setReadme(null);
       return;
     }
     const controller = new AbortController();
-    void connectRepoBranches(cloudOrigin, controller.signal)
+    void connectRepoBranches(controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         setBranches(next.branches);
@@ -102,7 +100,7 @@ export function Code({
         setSync({ status: "unknown", detail: "Could not load branches." });
         setWorkers([repo.scriptName]);
       });
-    void connectRepoReadme(cloudOrigin, controller.signal)
+    void connectRepoReadme(controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) setReadme(next);
       })
@@ -110,7 +108,7 @@ export function Code({
         if (!controller.signal.aborted) setReadme(null);
       });
     return () => controller.abort();
-  }, [cloudOrigin, repo]);
+  }, [repo]);
 
   if (!resolved || (connection?.status === "connected" && scriptName && repo === undefined)) {
     return <CodeSkeleton />;
@@ -146,7 +144,6 @@ export function Code({
   if (!repo) {
     return (
       <ConnectRepo
-        cloudOrigin={cloudOrigin}
         scriptName={scriptName}
         candidates={candidates}
         onLinked={(next) => {
@@ -159,7 +156,6 @@ export function Code({
 
   return (
     <ConnectedRepo
-      cloudOrigin={cloudOrigin}
       repo={repo}
       branches={branches}
       latestCommit={latestCommit}

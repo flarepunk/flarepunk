@@ -3,14 +3,28 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   "vars": {
-    "DASHBOARD_ORIGINS": "http://localhost:5173"
+    "DASHBOARD_ORIGINS": "http://localhost:5173",
+    "RELEASES_ORIGIN": "https://releases.flarepunk.com",
+    "RUNTIME_VERSION": "0.0.0",
+    "CF_ACCOUNT_ID": "00000000000000000000000000000000",
+    "OAUTH_CLIENT_ID": "",
+    "INSTALLATION_ID": "",
+    "INSTALL_CHALLENGE": ""
   },
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "00000000000000000000000000000003"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "flarepunk",
-      "database_id": "00000000-0000-0000-0000-000000000001",
-      "migrations_dir": "../../packages/core/migrations/runtime"
+      "database_id": "00000000-0000-0000-0000-000000000001"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["17 3 * * *"]
+  }
 }

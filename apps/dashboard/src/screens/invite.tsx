@@ -20,12 +20,10 @@ function acceptMessage(reason: unknown): string {
  * `onJoined` runs after the server has switched the session to the org.
  */
 export function Invite({
-  cloudOrigin,
   token,
   onJoined,
   onCancel,
 }: {
-  cloudOrigin: string;
   token: string | null;
   onJoined: () => void;
   onCancel: () => void;
@@ -39,20 +37,20 @@ export function Invite({
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
-    connectInvitePeek(cloudOrigin, token, controller.signal)
+    connectInvitePeek(token, controller.signal)
       .then(setPeek)
       .catch(() => {
         if (!controller.signal.aborted) setError(INVALID);
       });
     return () => controller.abort();
-  }, [cloudOrigin, token]);
+  }, [token]);
 
   async function join() {
     if (!token) return;
     setBusy(true);
     setError("");
     try {
-      await connectInviteAccept(cloudOrigin, token);
+      await connectInviteAccept(token);
       joined.current();
     } catch (reason: unknown) {
       setError(acceptMessage(reason));

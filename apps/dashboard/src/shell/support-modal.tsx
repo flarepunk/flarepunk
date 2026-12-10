@@ -72,13 +72,15 @@ export function SupportModal({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [message, setMessage] = useState("");
+  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selectRef = useRef<HTMLButtonElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const current = FEEDBACK_TYPES.find((type) => type.id === kind) ?? FEEDBACK_TYPES[0]!;
   const trimmed = message.trim();
-  const blocked = busy || !trimmed || message.length > MAX;
+  const address = email.trim();
+  const blocked = busy || !trimmed || !address || message.length > MAX;
 
   useEffect(() => {
     textRef.current?.focus();
@@ -139,10 +141,10 @@ export function SupportModal({
       await connectSendFeedback(cloudOrigin, {
         kind,
         message: trimmed,
+        email: address,
         context: {
           page: window.location.pathname + window.location.search,
           project,
-          userAgent: navigator.userAgent,
           viewport: `${window.innerWidth}x${window.innerHeight}`,
         },
       });
@@ -153,8 +155,8 @@ export function SupportModal({
       setError(
         code === "rate_limited"
           ? "You've sent a few already — please wait a few minutes and try again."
-          : code === "not_connected"
-            ? "Your session expired. Reconnect to Cloudflare and try again."
+          : code === "invalid_input"
+            ? "Check the email address and the message, then try again."
             : "Couldn’t save your message. Please try again in a moment.",
       );
       setBusy(false);
@@ -187,7 +189,7 @@ export function SupportModal({
             <h2 id={titleId} className="text-[17px] font-semibold text-hyper-ink">
               Send feedback
             </h2>
-            <p className="text-[13px] leading-[1.4] text-hyper-subtle">Goes straight to the team. We reply by email, usually within a day.</p>
+            <p className="text-[13px] leading-[1.4] text-hyper-subtle">Goes straight to the team. We reply to the address you enter, usually within a day.</p>
           </div>
           <button
             type="button"
@@ -263,6 +265,25 @@ export function SupportModal({
           </div>
 
           <label className="flex flex-col gap-2">
+            <span className="text-[12px] font-medium text-hyper-subtle">Email</span>
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              required
+              value={email}
+              disabled={busy}
+              maxLength={254}
+              placeholder="you@example.com"
+              onChange={(event) => setEmail(event.target.value)}
+              className="h-[38px] w-full border border-hyper-line bg-hyper-base px-3 text-[13px] text-hyper-soft outline-none placeholder:text-hyper-muted focus:border-hyper-primary"
+            />
+            <span className="text-[11px] text-hyper-muted">
+              Flarepunk stores your message and email to reply. This is the only data Flarepunk keeps.
+            </span>
+          </label>
+
+          <label className="flex flex-col gap-2">
             <span className="text-[12px] font-medium text-hyper-subtle">Message</span>
             <textarea
               ref={textRef}
@@ -282,7 +303,7 @@ export function SupportModal({
               className="h-[150px] w-full resize-none border border-hyper-line bg-hyper-base p-3 text-[13px] leading-[1.5] text-hyper-soft outline-none placeholder:text-hyper-muted focus:border-hyper-primary max-sm:h-[180px]"
             />
             <span id={`${listId}-meta`} className="flex items-center justify-between gap-3 text-[11px] text-hyper-muted">
-              <span>Includes project, page &amp; browser info</span>
+              <span>Includes project, page &amp; viewport</span>
               <span className={`font-mono tabular-nums ${over ? "text-hyper-danger" : ""}`}>
                 {message.length} / {MAX}
               </span>

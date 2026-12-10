@@ -12,23 +12,19 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { accountLabel, connectLogin, connectStatus, type ConnectStatus, type WorkerChoice } from "../../connect-api.ts";
+import { accountLabel, reconnectCloudflare, type ConnectStatus, type WorkerChoice } from "../../connect-api.ts";
 import { BrandMark, GlitchMark, Wordmark } from "./brand.tsx";
 import { connectingCopy, type ConnectPhase } from "./connect-copy.ts";
 import { Launch } from "./launch.tsx";
 import { NetLog } from "./netlog.tsx";
-import { isOAuthMessage } from "./oauth-done.tsx";
 
 const errors: Record<string, string> = {
-  oauth_not_configured: "Add OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET to apps/cloud/.dev.vars, then restart pnpm dev:cloud.",
   invalid_scope: "Cloudflare rejected a requested scope. Add that scope on the OAuth client, then connect again.",
-  oauth_failed: "Cloudflare did not complete the grant. Check the client secret, redirect URI, and read scopes.",
+  oauth_failed: "Cloudflare did not complete the sign-in. Try again.",
   oauth_no_refresh: "The grant cannot be refreshed. Enable refresh grants on the OAuth client and connect again.",
   oauth_no_account: "Cloudflare did not return an account for this grant.",
   invalid_state: "That login expired. Connect again.",
   rate_limited: "Too many login attempts. Wait a minute and try again.",
-  connection_status_failed: "The connect service is not running. Start it with pnpm dev.",
-  popup_blocked: "The Cloudflare tab was blocked. Reopen it to approve access.",
 };
 
 type StepState = "done" | "active" | "wait";
@@ -36,7 +32,6 @@ type Step = { title: string; detail: string; state: StepState };
 type Phase = ConnectPhase;
 
 export function Start({
-  cloudOrigin,
   docsUrl = "",
   repoUrl = "",
   status,
@@ -44,14 +39,12 @@ export function Start({
   launching,
   resuming = false,
   ensureProject,
-  onStatus,
   onHold,
   onGranted,
   onLaunched,
   onLogout,
   onHome,
 }: {
-  cloudOrigin: string;
   docsUrl?: string;
   repoUrl?: string;
   status: ConnectStatus | null;
@@ -59,7 +52,6 @@ export function Start({
   launching: boolean;
   resuming?: boolean;
   ensureProject: (scriptName: string) => Promise<void>;
-  onStatus: (next: ConnectStatus) => void;
   onHold: (next: boolean) => void;
   onGranted: () => void;
   onLaunched: (scriptName: string) => void;
@@ -72,8 +64,6 @@ export function Start({
     return "idle";
   });
   const [error, setError] = useState("");
-  const [blocked, setBlocked] = useState(false);
-  const tab = useRef<Window | null>(null);
   const home = useRef(onHome);
   const granted = useRef(onGranted);
   home.current = onHome;
@@ -95,38 +85,6 @@ export function Start({
   }, []);
 
   useEffect(() => {
-    function onMessage(event: MessageEvent) {
-      if (event.origin !== window.location.origin || !isOAuthMessage(event.data)) return;
-      if (event.data.error) {
-        const rejected = event.data.scope;
-        setError(
-          event.data.error === "invalid_scope" && rejected
-            ? `Cloudflare rejected the scope ${rejected}. Add it on the OAuth client, then connect again.`
-            : (errors[event.data.error] ?? "Cloudflare login failed."),
-        );
-        setPhase("oauth");
-        return;
-      }
-      void refreshStatus();
-    }
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [cloudOrigin]);
-
-  useEffect(() => {
-    if (phase !== "oauth" || error) return;
-    let stopped = false;
-    const tick = window.setInterval(() => {
-      if (stopped) return;
-      void refreshStatus();
-    }, 1000);
-    return () => {
-      stopped = true;
-      window.clearInterval(tick);
-    };
-  }, [phase, error, cloudOrigin]);
-
-  useEffect(() => {
     if (launching || error || status?.status !== "connected") return;
     granted.current();
   }, [status?.status, error, launching]);
@@ -140,56 +98,23 @@ export function Start({
     if (status?.status === "connected" || hold) return;
     setPhase("idle");
     setError("");
-    setBlocked(false);
   }, [status?.status, hold]);
 
-  async function refreshStatus() {
-    if (!cloudOrigin) return;
-    try {
-      const next = await connectStatus(cloudOrigin);
-      onStatus(next);
-      if (next.status === "connected") {
-        setBlocked(false);
-        setPhase((current) => (current === "oauth" ? "discover" : current));
-      }
-    } catch (reason: unknown) {
-      setError(message(reason));
-    }
-  }
-
+  /** Sign-in happens on /connect, in this tab: the PKCE return lands on /callback, which keeps the bearer in memory. */
   function startLogin() {
-    if (!cloudOrigin) {
-      setError(errors.connection_status_failed);
-      setPhase("oauth");
-      return;
-    }
     setError("");
-    setBlocked(false);
     setPhase("oauth");
     onHold(true);
-    const opened = window.open(connectLogin(cloudOrigin), "flarepunk-cloudflare");
-    tab.current = opened;
-    if (!opened) setBlocked(true);
-  }
-
-  function reopen() {
-    if (!cloudOrigin) return;
-    const opened = window.open(connectLogin(cloudOrigin), "flarepunk-cloudflare");
-    tab.current = opened;
-    if (!opened) setBlocked(true);
-    else setBlocked(false);
+    reconnectCloudflare();
   }
 
   function cancel() {
-    tab.current?.close();
-    tab.current = null;
     setPhase("idle");
     setError("");
-    setBlocked(false);
     onHold(false);
   }
 
-  const progress = progressFor({ phase, error, blocked, status, workers: null, picked: status?.scriptName || "" });
+  const progress = progressFor({ phase, error, status, workers: null, picked: status?.scriptName || "" });
 
   return (
     <div className={`fp-start${connecting ? " is-connecting" : ""}${setup ? " is-launch" : ""}`}>
@@ -211,7 +136,6 @@ export function Start({
 
         {setup && status ? (
           <Launch
-            cloudOrigin={cloudOrigin}
             status={status}
             ensureProject={ensureProject}
             onLaunched={onLaunched}
@@ -223,10 +147,8 @@ export function Start({
             approved={status?.status === "connected"}
             progress={progress}
             error={error}
-            blocked={blocked}
             onCancel={cancel}
             onRetry={status?.status === "connected" ? () => granted.current() : startLogin}
-            onReopen={reopen}
           />
         ) : (
           <IdleBody pending={status?.status === "pending"} error="" docsUrl={docsUrl} repoUrl={repoUrl} onConnect={startLogin} />
@@ -315,25 +237,21 @@ function ConnectingBody({
   approved,
   progress,
   error,
-  blocked,
   onCancel,
   onRetry,
-  onReopen,
 }: {
   phase: Phase;
   approved: boolean;
   progress: ReturnType<typeof progressFor>;
   error: string;
-  blocked: boolean;
   onCancel: () => void;
   onRetry: () => void;
-  onReopen: () => void;
 }) {
   return (
     <>
       <div className="fp-start-copy">
         <h1>Connecting to Cloudflare…</h1>
-        <p>{connectingCopy({ phase, approved, error, blocked })}</p>
+        <p>{connectingCopy({ phase, approved, error })}</p>
       </div>
       <ol className="fp-start-steps">
         {progress.steps.map((step) => (
@@ -365,12 +283,6 @@ function ConnectingBody({
           <XIcon />
           Cancel
         </button>
-        {blocked || (!error && progress.step === 1) ? (
-          <button type="button" className="fp-start-reopen" onClick={onReopen}>
-            <ArrowSquareOutIcon />
-            {blocked ? "Popup blocked? Reopen Cloudflare" : "Reopen Cloudflare"}
-          </button>
-        ) : null}
       </div>
     </>
   );
@@ -393,14 +305,12 @@ function Stub({ children, className }: { children: ReactNode; className?: string
 function progressFor({
   phase,
   error,
-  blocked,
   status,
   workers,
   picked,
 }: {
   phase: Phase;
   error: string;
-  blocked: boolean;
   status: ConnectStatus | null;
   workers: WorkerChoice[] | null;
   picked: string;
@@ -451,10 +361,10 @@ function progressFor({
     };
   }
   return {
-    percent: blocked ? 8 : 18,
+    percent: 18,
     step: 1,
     steps: [
-      active("Approve access", blocked ? "Reopen the Cloudflare tab." : "Switch to the Cloudflare tab."),
+      active("Approve access", "Sending you to Cloudflare."),
       wait("Find your account", ""),
       wait("Check your setup", ""),
       wait("Environment details", ""),
@@ -483,9 +393,4 @@ function active(title: string, detail: string): Step {
 
 function wait(title: string, detail: string): Step {
   return { title, detail, state: "wait" };
-}
-
-function message(reason: unknown): string {
-  const code = reason instanceof Error ? reason.message : "connection_status_failed";
-  return errors[code] ?? code;
 }

@@ -1,11 +1,11 @@
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { connectActivity, connectCloudProjects, connectLiveUrl } from "../connect-api.ts";
+import { connectActivity, connectCloudProjects } from "../connect-api.ts";
+import { runtimeOrigin } from "../service-apis/transport.ts";
 import { useNavigate } from "../shell/link.tsx";
-import { ActivityStream, type StreamBatch } from "./activity-stream.ts";
+import { ActivityStream, shouldKick, type ActivityFeed, type StreamBatch } from "./activity-stream.ts";
 import { motionClasses, touchesWorker, type MotionClasses } from "./glow.ts";
 import { closeGlow, dropFaded, glowForToasts, nextGlowDrop, type GlowEntry } from "./glow-lifecycle.ts";
-import { LiveFeed, shouldKick, type SocketHandlers } from "./live-socket.ts";
 import { chipState, nextDisplay, nextDisplayChange, type ChipState, type DisplayCall } from "./presence-display.ts";
 import type { PresenceCall } from "./presence.ts";
 import { createCloudProjectsStore, type CloudProjectsState } from "./cloud-projects.ts";
@@ -17,6 +17,14 @@ import { planReturn, planToasts, toastAddOrder, TOAST_MS, updateToast, type Toas
 import type { ActivityEvent, StoreKey } from "./types.ts";
 
 export const FEED_CAP = 200;
+/** The feed polls `/connect/activity` at this cadence while the tab is visible: the runtime serves no live socket. */
+const POLL_MS = 5_000;
+
+/**
+ * What the provider drives. Presence rides a socket transport, which the runtime does not serve, so it is optional and
+ * absent: the chip stays hidden.
+ */
+type LiveTransport = ActivityFeed & { subscribePresence?(listener: (calls: PresenceCall[]) => void): () => void };
 
 export type LiveState = {
   /** Newest first, at most FEED_CAP. */
@@ -81,7 +89,6 @@ function mergeFeed(current: ActivityEvent[], batch: StreamBatch): ActivityEvent[
  */
 export function LiveProvider({
   enabled,
-  cloudOrigin,
   orgId,
   selectedScript,
   selectedPreviewOnly,
@@ -92,7 +99,6 @@ export function LiveProvider({
   children,
 }: {
   enabled: boolean;
-  cloudOrigin: string;
   /** The session's active org. A change reconnects the stream and reloads the feed and Projects. */
   orgId: string | null;
   selectedScript: string | null;
@@ -113,11 +119,12 @@ export function LiveProvider({
   const [glow, setGlow] = useState<GlowEntry[]>([]);
   const [display, setDisplay] = useState<{ calls: DisplayCall[]; now: number }>({ calls: [], now: 0 });
   const [reducedMotion, setReducedMotion] = useState(false);
-  const store = useMemo(() => createCloudProjectsStore((signal) => connectCloudProjects(cloudOrigin, signal)), [cloudOrigin, orgId]);
+  const store = useMemo(() => createCloudProjectsStore((signal) => connectCloudProjects(signal)), [orgId]);
   const projects = useSyncExternalStore(store.subscribe, store.get);
 
-  const key = streamKey(enabled, cloudOrigin, orgId);
-  const feedRef = useRef<LiveFeed | null>(null);
+  // The runtime origin is part of the key: a browser that re-points at another backend reconnects the stream.
+  const key = streamKey(enabled, orgId, runtimeOrigin());
+  const feedRef = useRef<LiveTransport | null>(null);
   const previousLinked = useRef<boolean | undefined>(undefined);
   const presenceRef = useRef<PresenceCall[]>([]);
   presenceRef.current = presence;
@@ -145,34 +152,21 @@ export function LiveProvider({
     const poller = new ActivityStream({
       fetchPage: async (since, signal) => {
         try {
-          return await connectActivity(cloudOrigin, { since, limit: 100 }, signal);
+          return await connectActivity({ since, limit: 100 }, signal);
         } catch (error) {
           if ((error as { status?: number } | null)?.status === 401) setUnauthorized(true);
           throw error;
         }
       },
+      visibleMs: POLL_MS,
       setTimeout: (callback, ms) => window.setTimeout(callback, ms),
       clearTimeout: (handle) => window.clearTimeout(handle as number),
       now: () => Date.now(),
       random: () => Math.random(),
       document,
     });
-    const stream = new LiveFeed({
-      poller,
-      socketUrl: (since) => connectLiveUrl(cloudOrigin, since),
-      createSocket: (url, handlers: SocketHandlers) => {
-        const socket = new WebSocket(url);
-        socket.addEventListener("open", () => handlers.open());
-        socket.addEventListener("message", (event) => handlers.message(event.data));
-        socket.addEventListener("close", (event) => handlers.close(event.code));
-        return { close: (code) => socket.close(code) };
-      },
-      setTimeout: (callback, ms) => window.setTimeout(callback, ms),
-      clearTimeout: (handle) => window.clearTimeout(handle as number),
-      now: () => Date.now(),
-      document,
-      onUnauthorized: () => setUnauthorized(true),
-    });
+    // The runtime serves no `/connect/live` socket: the feed is the poller and nothing else.
+    const stream: LiveTransport = poller;
     feedRef.current = stream;
     const filter = createRequestIdFilter();
     const invalidator = createInvalidator({
@@ -229,7 +223,7 @@ export function LiveProvider({
       shown = visible;
     }
 
-    const unsubscribePresence = stream.subscribePresence(setPresence);
+    const unsubscribePresence = stream.subscribePresence?.(setPresence) ?? (() => undefined);
     const unsubscribe = stream.subscribe((batch) => {
       setEvents((current) => mergeFeed(current, batch));
       setLoaded(true);
@@ -272,7 +266,7 @@ export function LiveProvider({
       for (const id of known) latest.current.toasts.close(id);
       known.clear();
     };
-  }, [key, cloudOrigin, store]);
+  }, [key, store]);
 
   useEffect(() => {
     if (shouldKick(previousLinked.current, linked)) feedRef.current?.kick();

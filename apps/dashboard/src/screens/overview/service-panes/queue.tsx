@@ -18,11 +18,11 @@ const CHART_SKELETON = [42, 38, 33, 28, 26, 24, 27, 34, 46, 58, 68, 72, 78, 74, 
 
 type Modal = { kind: "retention" } | { kind: "delay" } | { kind: "purge" };
 
-export function QueuePane({ resource, cloudOrigin, preview, productionTarget, onRefresh }: ServicePaneProps) {
+export function QueuePane({ resource, preview, productionTarget, onRefresh }: ServicePaneProps) {
   const resourceId = resource.resourceId ?? "";
-  const writesAllowed = preview === false && cloudOrigin !== "" && resourceId !== "";
+  const writesAllowed = preview === false && resourceId !== "";
   const [health, setHealth] = useState<QueueHealth | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(cloudOrigin && resourceId ? "loading" : "ready");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(resourceId ? "loading" : "ready");
   const [notice, setNotice] = useState("");
   const [tick, setTick] = useState(0);
   const [paused, setPaused] = useState<boolean | null>(null);
@@ -38,11 +38,11 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
     setPaused(null);
     setNotice("");
     setModal(null);
-    setStatus(cloudOrigin && resourceId ? "loading" : "ready");
-  }, [cloudOrigin, resourceId]);
+    setStatus(resourceId ? "loading" : "ready");
+  }, [resourceId]);
 
   useEffect(() => {
-    if (!cloudOrigin || !resourceId) {
+    if (!resourceId) {
       setHealth(null);
       setStatus("ready");
       return;
@@ -50,7 +50,7 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
     const controller = new AbortController();
     if (!hasHealth.current) setStatus("loading");
     setNotice("");
-    void connectQueueHealth(cloudOrigin, resourceId, controller.signal)
+    void connectQueueHealth(resourceId, controller.signal)
       .then((row) => {
         if (controller.signal.aborted) return;
         setHealth(row);
@@ -68,7 +68,7 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
         setStatus("error");
       });
     return () => controller.abort();
-  }, [cloudOrigin, resourceId, tick]);
+  }, [resourceId, tick]);
 
   const loading = status === "loading" && !health;
   const live = health;
@@ -81,7 +81,7 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
     setNotice("");
     setPaused(next);
     try {
-      const result = await connectQueuePause(cloudOrigin, resourceId, next);
+      const result = await connectQueuePause(resourceId, next);
       setPaused(result.paused);
     } catch (reason: unknown) {
       setPaused(previous);
@@ -96,7 +96,7 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
     setBusy(true);
     setModalNotice("");
     try {
-      await connectQueueRetention(cloudOrigin, resourceId, seconds);
+      await connectQueueRetention(resourceId, seconds);
       setModal(null);
       setTick((current) => current + 1);
       onRefresh?.();
@@ -112,7 +112,7 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
     setBusy(true);
     setModalNotice("");
     try {
-      await connectQueueDelay(cloudOrigin, resourceId, seconds);
+      await connectQueueDelay(resourceId, seconds);
       setModal(null);
       setTick((current) => current + 1);
       onRefresh?.();
@@ -128,7 +128,7 @@ export function QueuePane({ resource, cloudOrigin, preview, productionTarget, on
     setBusy(true);
     setModalNotice("");
     try {
-      await connectQueuePurge(cloudOrigin, resourceId);
+      await connectQueuePurge(resourceId);
       setModal(null);
       setNotice("Purge started. Messages will be deleted from this queue.");
       setTick((current) => current + 1);

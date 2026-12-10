@@ -1,0 +1,21 @@
+{
+  "name": "flarepunk-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "vars": {
+    "INSTALLATION_ID": ""
+  },
+  "services": [
+    {
+      "binding": "RUNTIME",
+      "service": "flarepunk-runtime"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    }
+  }
+}

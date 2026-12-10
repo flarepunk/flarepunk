@@ -1,8 +1,8 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 // Cloudflare Durable Objects client. Mirrors the queue/d1 shape: one POST endpoint with an
 // `action` discriminator, plus an abortable POST for the initial health read.
-const PATH = "/cloud/v1/connect/services/object";
+const PATH = "/connect/services/object";
 
 export type ObjectNamespaceRef = { id: string; class: string; script: string };
 
@@ -39,37 +39,24 @@ export type ObjectPage = {
   metrics: "ok" | "unavailable";
 };
 
-async function post<T>(cloudOrigin: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return cloudPost<T>(cloudOrigin, PATH, body);
-  const response = await fetch(`${origin(cloudOrigin)}${PATH}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+function post<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>(PATH, body, signal);
 }
 
 export function connectObjectHealth(
-  cloudOrigin: string,
   id: string,
   script: string | null,
   signal?: AbortSignal,
 ): Promise<ObjectHealth> {
-  return post<ObjectHealth>(cloudOrigin, { action: "health", id, script: script || undefined }, signal);
+  return post<ObjectHealth>({ action: "health", id, script: script || undefined }, signal);
 }
 
 export function connectObjectObjects(
-  cloudOrigin: string,
   id: string,
   next: { script?: string | null; cursor?: string | null; limit?: number },
   signal?: AbortSignal,
 ): Promise<ObjectPage> {
   return post<ObjectPage>(
-    cloudOrigin,
     { action: "objects", id, script: next.script || undefined, cursor: next.cursor || undefined, limit: next.limit ?? 100 },
     signal,
   );

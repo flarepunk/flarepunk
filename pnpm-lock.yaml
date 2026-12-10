@@ -10,21 +10,9 @@ importers:
 
   apps/cloud:
     dependencies:
-      jsonc-parser:
-        specifier: ^3.3.1
-        version: 3.3.1
-    devDependencies:
-      '@cloudflare/workers-types':
-        specifier: ^4.20251008.0
-        version: 4.20260702.1
-      typescript:
-        specifier: ^5.9.2
-        version: 5.9.3
-      wrangler:
-        specifier: ^4.40.0
-        version: 4.151.2(@cloudflare/workers-types@4.20260702.1)
-
-  apps/connect:
+      '@flarepunk/core':
+        specifier: workspace:*
+        version: link:../../packages/core
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^4.20251008.0
@@ -78,6 +66,18 @@ importers:
       wrangler:
         specifier: ^4.40.0
         version: 4.151.2(@types/node@26.6.5)
+
+  apps/mcp:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20251008.0
+        version: 4.20260702.1
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      wrangler:
+        specifier: ^4.40.0
+        version: 4.151.2(@cloudflare/workers-types@4.20260702.1)
 
   apps/runtime:
     dependencies:
@@ -1354,9 +1354,6 @@ packages:
     resolution: {integrity: sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==}
     engines: {node: '>=6'}
     hasBin: true
-
-  jsonc-parser@3.3.1:
-    resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
@@ -2960,8 +2957,6 @@ snapshots:
   json-schema-typed@8.0.2: {}
 
   json5@2.2.3: {}
-
-  jsonc-parser@3.3.1: {}
 
   kleur@4.1.5: {}
 

@@ -29,7 +29,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { connectCreateService, connectLogin, connectServiceCheck, type ServiceId } from "../../connect-api.ts";
+import { connectCreateService, connectServiceCheck, reconnectCloudflare, type ServiceId } from "../../connect-api.ts";
 import {
   CATALOG,
   SERVICE_CATEGORIES,
@@ -87,14 +87,12 @@ const CATEGORY_ICON: Record<ServiceCategory | "all", Icon> = {
 };
 
 export function AddServiceModal({
-  cloudOrigin,
   workers,
   primary,
   previewName,
   onClose,
   onCreated,
 }: {
-  cloudOrigin: string;
   workers: Worker[];
   primary: string;
   previewName: string;
@@ -163,13 +161,13 @@ export function AddServiceModal({
   }, []);
 
   useEffect(() => {
-    if (!selected || !name.trim() || !cloudOrigin) {
+    if (!selected || !name.trim()) {
       setAvailable("unknown");
       return;
     }
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void connectServiceCheck(cloudOrigin, selected.id, name.trim(), controller.signal)
+      void connectServiceCheck(selected.id, name.trim(), controller.signal)
         .then((next) => {
           if (!controller.signal.aborted) setAvailable(next.available ? "yes" : "no");
         })
@@ -181,14 +179,14 @@ export function AddServiceModal({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [cloudOrigin, selected, name]);
+  }, [selected, name]);
 
   async function create() {
     if (!selected || !canCreate) return;
     setBusy(true);
     setNotice("");
     try {
-      const created = await connectCreateService(cloudOrigin, {
+      const created = await connectCreateService({
         type: selected.id,
         name: name.trim(),
         workers: connected,
@@ -336,7 +334,7 @@ export function AddServiceModal({
                 <Text variant="secondary" size="sm">
                   Reconnect Cloudflare so the grant includes write access for this service.
                 </Text>
-                <button type="button" className="fp-btn fp-btn-secondary w-fit" onClick={() => window.location.assign(connectLogin(cloudOrigin))}>
+                <button type="button" className="fp-btn fp-btn-secondary w-fit" onClick={() => reconnectCloudflare()}>
                   Reconnect Cloudflare
                 </button>
               </div>

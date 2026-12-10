@@ -4,32 +4,23 @@
   "compatibility_date": "2026-10-01",
   "routes": [
     {
-      "pattern": "flarepunk.example.com/cloud/*",
-      "zone_name": "example.com"
+      "pattern": "app.flarepunk.example.com/cloud/*",
+      "zone_name": "flarepunk.example.com"
     },
     {
-      "pattern": "flarepunk.example.com/mcp",
-      "zone_name": "example.com"
+      "pattern": "app.flarepunk.example.com/provision/*",
+      "zone_name": "flarepunk.example.com"
     },
     {
-      "pattern": "flarepunk.example.com/oauth/*",
-      "zone_name": "example.com"
-    },
-    {
-      "pattern": "flarepunk.example.com/.well-known/oauth-*",
-      "zone_name": "example.com"
+      "pattern": "mcp.flarepunk.example.com",
+      "custom_domain": true
     }
   ],
   "workers_dev": false,
-  "triggers": {
-    "crons": [
-      "17 3 * * *"
-    ]
-  },
   "vars": {
-    "OAUTH_REDIRECT_URI": "https://flarepunk.example.com/cloud/v1/connect/callback",
-    "DASHBOARD_ORIGIN": "https://flarepunk.example.com",
-    "MCP_OAUTH_REDIRECT_URI": "https://flarepunk.example.com/oauth/callback",
+    "DASHBOARD_ORIGIN": "https://app.flarepunk.example.com",
+    "RELEASES_ORIGIN": "https://releases.flarepunk.example.com",
+    "OAUTH_PUBLIC_CLIENT_ID": "00000000000000000000000000000000",
     "OAUTH_SCOPES": "account-settings.read user-details.read zone.read d1.read d1.write queues.read queues.write workers-kv-storage.read workers-kv-storage.write workers-routes.read workers-scripts.metadata_read workers-scripts.read workers-scripts.write workers-scripts.edit workers-scripts.admin workers-tail.read workers-observability.read analytics.read workers-r2.read workers-r2.write aig.read aig.write ai.read ai.write vectorize.read vectorize.write query-cache.read query-cache.write images.read images.write pipelines.read pipelines.write browser-rendering.read browser-rendering.write email-sending.read email-sending.write email-routing-address.read email-routing-address.write email-routing-rule.read email-routing-rule.write dns.read dns.write zone-settings.read zone-settings.write bot-management.read bot-management.write zone-waf.read zone-waf.write account-rulesets.read account-rulesets.write dynamic-redirect.read dynamic-redirect.write access-app.read artifacts.read artifacts.write workers-ci.read workers-ci.write offline_access",
     "SUPPORT_EMAIL_TO": "support@example.com",
     "SUPPORT_EMAIL_FROM": "no-reply@example.com"
@@ -39,31 +30,19 @@
       "name": "SUPPORT_EMAIL"
     }
   ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "PROJECT_LIVE",
-        "class_name": "ProjectLive"
-      }
-    ]
-  },
-  "migrations": [
-    {
-      "tag": "v1-project-live",
-      "new_sqlite_classes": [
-        "ProjectLive"
-      ]
-    }
-  ],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "flarepunk-cloud",
-      "database_id": "<from: wrangler d1 create flarepunk-cloud>",
+      "database_name": "flarepunk-operator",
+      "database_id": "<from: wrangler d1 create flarepunk-operator>",
       "migrations_dir": "../../packages/core/migrations/cloud"
     }
   ],
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    }
   }
 }

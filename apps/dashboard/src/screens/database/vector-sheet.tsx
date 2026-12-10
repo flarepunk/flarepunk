@@ -9,7 +9,7 @@ const columns = [
   { key: "metadata", label: "Metadata", width: 420 },
 ];
 
-export function VectorSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: string }) {
+export function VectorSheet({ slug }: { slug: string }) {
   const [cursors, setCursors] = useState<string[]>([""]);
   const [index, setIndex] = useState(0);
   const [view, setView] = useState<VectorGrid | null>(null);
@@ -19,11 +19,10 @@ export function VectorSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: 
   useRecordCrumb(recordLabel(view?.index.name || slug, "Vectorize"));
 
   useEffect(() => {
-    if (!cloudOrigin) return;
     let cancelled = false;
     setLoading(true);
     setError("");
-    void connectVectorView(cloudOrigin, slug, cursor)
+    void connectVectorView(slug, cursor)
       .then((result) => {
         if (!cancelled) setView(result);
       })
@@ -44,7 +43,7 @@ export function VectorSheet({ cloudOrigin, slug }: { cloudOrigin: string; slug: 
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, slug, cursor, index]);
+  }, [slug, cursor, index]);
 
   const rows = (view?.rows ?? []).map((row) => ({
     id: row.id,

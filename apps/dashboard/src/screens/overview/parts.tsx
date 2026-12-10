@@ -29,8 +29,10 @@ import {
   TextAaIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Kind, Metric } from "./model.ts";
+import type { MediaRequest } from "../../authorized-media.ts";
+import { useAuthorizedObjectUrl } from "../../authorized-media.tsx";
 
 const kindMeta: Record<Kind, { label: string; color: string; icon: Icon }> = {
   d1: { label: "D1 Database", color: "#5491F6", icon: DatabaseIcon },
@@ -202,84 +204,46 @@ export function PreviewMock({ status }: { status?: number | null }) {
   );
 }
 
-export function BrowserFrame({ preview, siteStatus, address }: { preview?: string; siteStatus?: number | null; address?: string }) {
+export function BrowserFrame({
+  preview,
+  siteStatus,
+  address,
+}: {
+  preview?: MediaRequest | null;
+  siteStatus?: number | null;
+  address?: string;
+}) {
   const known = frameStatus(siteStatus);
-  const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "failed">(preview && known == null ? "loading" : "idle");
-  const [src, setSrc] = useState("");
-  const [status, setStatus] = useState<number | null>(known);
+  // A known page status is drawn instead of the screenshot, so there is nothing to load then.
+  const { url, status: failed, error, type, loading } = useAuthorizedObjectUrl(known == null ? (preview ?? null) : null, {
+    timeoutMs: 25_000,
+  });
+  // The URL the browser finished with, keyed so a new screenshot starts hidden and unloaded.
+  const [rendered, setRendered] = useState<{ url: string; ok: boolean } | null>(null);
+  // 404 `no_screenshot` is a Worker with no page to capture: the empty skeleton, never a warning.
+  const missing = failed === 404 || error === "no_screenshot";
+  const notAnImage = type !== "" && !type.startsWith("image/");
+  const shown = known ?? (missing || notAnImage ? null : failed);
+  const ready = url !== "" && rendered?.url === url && rendered.ok;
+  const broken = url !== "" && rendered?.url === url && !rendered.ok;
+  const waiting = loading || (url !== "" && rendered?.url !== url);
+  const phase: "idle" | "loading" | "ready" | "failed" = ready
+    ? "ready"
+    : waiting
+      ? "loading"
+      : failed !== null || notAnImage || broken
+        ? "failed"
+        : "idle";
 
-  useEffect(() => {
-    if (!preview || known != null) {
-      setPhase(preview || known != null ? "failed" : "idle");
-      setSrc("");
-      setStatus(known);
-      return;
-    }
-    const controller = new AbortController();
-    let objectUrl = "";
-    let timedOut = false;
-    const timer = window.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, 25000);
-    setPhase("loading");
-    setSrc("");
-    setStatus(null);
-    void (async () => {
-      try {
-        const response = await fetch(preview, { credentials: "include", signal: controller.signal });
-        if (!response.ok) {
-          // 404 is a missing screenshot, not the Worker being down. 401 and 403 are the page itself.
-          setStatus(response.status === 404 ? null : response.status);
-          setPhase("failed");
-          return;
-        }
-        if (!(response.headers.get("content-type") ?? "").startsWith("image/")) {
-          setPhase("failed");
-          return;
-        }
-        objectUrl = URL.createObjectURL(await response.blob());
-        if (controller.signal.aborted) {
-          URL.revokeObjectURL(objectUrl);
-          return;
-        }
-        setSrc(objectUrl);
-        setPhase("ready");
-      } catch (error) {
-        if (controller.signal.aborted) {
-          if (timedOut) setPhase("failed");
-          return;
-        }
-        if (error instanceof TypeError) {
-          setSrc(preview);
-          return;
-        }
-        setPhase("failed");
-      } finally {
-        window.clearTimeout(timer);
-      }
-    })();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [preview, known]);
-
-  const shown = phase === "failed" ? status : known;
-  const live = Boolean(src) && phase !== "failed";
   return (
     <BrowserChrome address={address}>
-      {live ? (
+      {url && !notAnImage ? (
         <img
-          src={src}
+          src={url}
           alt=""
           className={phase === "ready" ? "size-full" : "hidden"}
-          onLoad={() => setPhase("ready")}
-          onError={() => {
-            setStatus(known);
-            setPhase("failed");
-          }}
+          onLoad={() => setRendered({ url, ok: true })}
+          onError={() => setRendered({ url, ok: false })}
         />
       ) : null}
       {phase === "ready" ? null : (

@@ -1,58 +1,151 @@
-# Privacy boundary
+# Privacy and security posture
 
-Flarepunk is a control room for a Cloudflare account. Record contents stay in Cloudflare. What Flarepunk keeps is the minimum needed to sign you in and to remember how your project is wired. Your token and infrastructure map are sealed with a key only your browser holds; project details are sealed with a Worker-held key; what remains in plaintext is the account basics (email, organization, team).
+Flarepunk's servers keep no project data and no Cloudflare credentials. Your projects, activity and Cloudflare grant live in a small backend that Flarepunk sets up in your own Cloudflare account. The only thing Flarepunk stores about you is feedback you choose to send.
 
-## Two components
+This page is the full account: what each piece holds, what passes through, how long it is kept, and what the code enforces. Every claim here names the file that makes it true.
 
-The runtime and cloud store different things. The dashboard and the hosted MCP use cloud. The runtime runs on its own, in your account, for the CLI and MCP.
+## The statement
 
-| | Runtime (`apps/runtime`) | Cloud: Connect + hosted MCP (`apps/cloud`) |
+The sign-in page says this, in these words (`apps/dashboard/src/screens/connect.tsx`):
+
+> **Your data stays in your Cloudflare account.** On first connect, Flarepunk sets up a small backend in the account you choose: two Workers (`flarepunk-runtime`, `flarepunk-mcp`), a D1 database (`flarepunk-data`) and a KV namespace (`flarepunk-cache`). Your projects, settings and activity are stored there, not on Flarepunk servers. It's designed to run comfortably within Cloudflare's free tier, and you can delete it any time.
+
+Under the button: *Revoke the grant in Cloudflare at any time. Deleting the backend from your account removes the data.*
+
+Behind **What we create** the page lists each resource it creates — including that the runtime holds the Cloudflare grant — why each write scope is needed, the exact scope list, and the one disclosed hop: *During first setup your Cloudflare token passes through Flarepunk's setup service once. It isn't stored or logged. After that the dashboard talks straight to your backend.*
+
+## What Flarepunk stores
+
+| Data | Where | Why it exists |
 |---|---|---|
-| Who calls the Cloudflare API | A Worker in your account, with your API token as a Worker secret | Our Worker, with your OAuth grant |
-| Where metadata lives | Your D1 | Our D1 (`flarepunk-cloud`) |
-| Record contents | Never leave your account | Pass through our Worker in memory; never written to D1, KV, R2 or logs |
+| Feedback you send: the message, the context you attach (Project, page, viewport) and the email address you type | `feedback` in the operator D1, `flarepunk-operator` (`apps/cloud/src/feedback.ts`) | To reply, and to improve the product. This is the only user data Flarepunk keeps. |
+| Pack entitlements, keyed by Cloudflare account id | `entitlements` in the same database (`apps/cloud/src/index.ts`) | Operator billing key. Billing itself is out of scope, so the table is read-only in practice. |
+| Project templates | `templates` in the same database (`apps/cloud/src/index.ts`) | Static content that ships with the release; the same for every user. |
+| The static dashboard | `app.flarepunk.com` (`apps/dashboard`) | The same files for every user. |
+| The signed release manifest and the runtime and MCP bundles | The `flarepunk-releases` R2 bucket, served at `releases.flarepunk.com` (`docs/releases.md`) | Not per-user. |
+| Two OAuth client registrations: the production public client, and a private client for local development | Cloudflare's side, not ours | A public client has no client secret, so there is nothing for us to hold. The dev client is private and accepts only `http://localhost:5173/callback`. |
+| The release-signing identity, key `prod-2026-12` | The GitHub Actions secret `RELEASE_SIGNING_KEY` and the operator's offline backup (`docs/releases.md`) | Signs the manifest every runtime verifies. It never reaches a user's account. |
+| A Cloudflare API token for the release workflow | The GitHub Actions secret `RELEASES_R2_TOKEN`, reachable only from the tagged `release` environment | Uploads the release tree to R2. It is scoped to the account rather than to the bucket, because Cloudflare rejected bucket-level scoping ([Open items](#open-items)); it can write objects in any bucket in Flarepunk's account. |
+| Platform request logs | Cloudflare, for Flarepunk's own Workers | IP address, user agent, path, status and timing. See [What passes through](#what-passes-through-without-being-stored). |
 
-## Hosted: what is at rest in our D1
+`scripts/check-boundaries.mjs` replays the cloud migrations into an in-memory database and fails if the tables left behind are anything other than the operator set (`feedback`, `entitlements`, `templates`, plus the ledger tables D1 creates itself). The cloud schema is one baseline migration (`packages/core/migrations/cloud/0001_init.sql`). The same check fails if the cloud Worker binds a KV namespace, an R2 bucket, a queue or a Durable Object, or if it turns invocation logs on. There is no other table for user data to appear in.
 
-| Data | Form | Readable by a D1 copy? |
+## What passes through without being stored
+
+- **First connect only.** The OAuth code and the tokens it produces pass through the stateless provisioner (`apps/cloud/src/provisioner/`), which creates your backend and hands the grant to it. Between the interactive steps the tokens live in a sealed continuation: AES-GCM under an HKDF key derived from `PROVISIONER_SEAL_KEY`, with a ten-minute expiry (`apps/cloud/src/provisioner/seal.ts`). The browser holds that blob in memory and cannot read inside it. Nothing is written to the provisioner's storage; `scripts/check-boundaries.mjs` fails if any file under `apps/cloud/src/provisioner` references `env.DB`.
+- **New-browser lookup.** `POST /provision/v1/lookup` makes the same one-time hop: it reads the account's `workers.dev` subdomain and whether `flarepunk-runtime` exists there, and returns the URL (`apps/cloud/src/provisioner/map.ts`). The provisioner keeps nothing. `/callback` asks for it whenever the browser has no stored backend URL, and an account that already owns a backend gets a plain sign-in against it instead of a second setup run (`apps/dashboard/src/screens/callback.tsx`, `apps/dashboard/src/provision-flow.ts`).
+- **Update checks.** Your backend fetches `RELEASES_ORIGIN/manifest.json` and, when a newer release exists, the two bundles (`apps/runtime/src/update.ts`). That request tells the release host that an installation exists, along with its IP address and the version it asked about. It carries no token and no project data.
+- **The relay, if you opt into it.** `https://mcp.flarepunk.com/<subdomain>/mcp` forwards an agent's requests to your own `flarepunk-mcp` Worker, which forwards them to your backend (`apps/cloud/src/relay.ts`). Flarepunk's front door serves that hop; you opt in by using the URL instead of the workers.dev one. The relay stores nothing, writes one log line with the response status (or `relay_failed`) and nothing else, strips the client's network headers and never adds the front-door header. What it does see, in memory, is the request itself: an OAuth code or token in a URL or a body, and the tool arguments and results. The workers.dev URL the dashboard shows first avoids the hop entirely.
+- **Not passing through Flarepunk:** record contents, D1 rows, KV values, R2 objects, Worker logs, token refreshes, and all dashboard API traffic after setup. The dashboard calls your backend directly at its own URL (`apps/dashboard/src/service-apis/transport.ts`).
+
+### Request logs
+
+Cloudflare keeps platform request logs and metrics for Flarepunk's own Workers — IP address, user agent, path, status and timing — at the edge, where the Worker cannot turn them off. What the Worker controls is what it writes itself: the cloud Worker turns invocation logs off entirely (`apps/cloud/wrangler.json`: `"invocation_logs": false`, and the boundary check fails if that changes), so no request URL is recorded by the Worker, and a provisioner URL carries a sealed continuation. The provisioner logs a step name and an error code only, never a URL, a query string, a body or a token (`apps/cloud/src/provisioner/http.ts`); the relay logs the response status and nothing else (`apps/cloud/src/relay.ts`). In the runtime, `scripts/check-boundaries.mjs` fails on any `console.*` call that names a token, code, verifier, ticket or nonce.
+
+## What you still trust
+
+- **Cloudflare.** It hosts your backend and your data, and it issues your grant.
+- **Flarepunk's releases.** Your backend updates itself from signed releases and can upload Workers in your account through your own grant (`apps/runtime/src/update.ts`). A malicious or compromised release could misuse that access. The signature check and the reproducible bundles reduce the risk; they do not remove it.
+- **The dashboard code Flarepunk serves.** It runs in your browser and holds a short-lived backend token while the tab is open. A tampered build could misuse that token for as long as the tab lives.
+- **People with access to your Cloudflare account.** They can read your Flarepunk data and your grant, the same as any other data in that account.
+
+## Your backend: what it holds
+
+The runtime is a Worker in your account (`apps/runtime`). It has two storage bindings and, optionally, Browser Run for screenshots.
+
+### D1 `flarepunk-data`
+
+| Table | Holds | Protection |
 |---|---|---|
-| Session id | `sha256(cookie)` | No |
-| Dashboard Cloudflare refresh token (`connections.refresh_token`) | AES-GCM, key derived (HKDF) from your session cookie | No. Only your browser holds the cookie. |
-| Infra map cache (`infra_cache.document_json`): Workers, bindings, routes, hosts, zone settings | AES-GCM, same session key, bound to the script name | No |
-| Agent (MCP) Cloudflare refresh token (`cf_connections.refresh_token_enc`) | AES-GCM with the `TOKEN_ENCRYPTION_KEY` Worker secret (agents have no cookie) | Not without that secret |
-| Account email (`accounts.email`, `connections.user_email`, feedback) | Plaintext; it is the sign-in username and the org-invite match | Yes |
-| Name | **Never read or stored.** Only the sign-in email is taken from Cloudflare `/user`. Old name columns were cleared in migration 0026. | — |
-| Project details: project names and Workers, resource labels, preview Workers/names/URLs, repo namespace/name/branch, Cloudflare account names | AES-GCM with a key derived (HKDF) from the `TOKEN_ENCRYPTION_KEY` Worker secret, bound to the column. Lookups use a keyed HMAC (`*_hash`). | Not without that secret |
-| Activity feed | Actor, tool, `{kind, op, id}` changes, and a one-line summary sealed like project details. Never query results. Kept 90 days. | Summary: not without the secret. Who/when/which tool: yes. |
-| Cloudflare ids (account, resource, preview, deployment) and project mode | Plaintext; opaque ids needed to call Cloudflare | Yes, as ids only |
-| Organizations, memberships, roles, org names | Plaintext | Yes |
-| Sign-in verifiers (PKCE) | Dashboard: sealed with the session cookie. Agent: sealed with the Worker key. Both expire in 10 min. | No |
-| OAuth codes, access and refresh tokens we issue | SHA-256 hashes only | No |
-| Feedback you send | The message and the context you submit | Yes |
+| `grant` | Your Cloudflare user id, account id, the granted scope list, the refresh and access tokens, the access token's expiry | Tokens are AES-GCM under the `FIELD_KEY` the runtime generated for itself (`apps/runtime/src/grant.ts`, `apps/runtime/src/seal.ts`) |
+| `projects` | Project name, primary Worker, mode | Name and Worker sealed per column; `*_hash` is a keyed HMAC for uniqueness and lookup |
+| `project_resources` | Cloudflare resource ids, resource label | Label sealed; ids are opaque and stay plaintext |
+| `project_previews` | Preview Worker, name and URL, deployment id | Worker, name and URL sealed, with hashes for lookup |
+| `project_repos` | Repo namespace, name, full name, production branch | Sealed per column; lookups go through the Project |
+| `activity` | Actor kind, the event, the tool, a one-line summary, `{kind, op, id}` changes | Summary sealed; who, when, which tool and which opaque ids stay plaintext. Never query results. |
+| `members` | One row: your `cf:<cloudflare user id>` subject and the `owner` role | Plaintext; it is the identity check |
+| `settings` | The installation marker, the selected Worker, the cached account name, the schema ledger bookkeeping, the refresh and migration leases, the update cache | Mixed: the account name is sealed, the rest is control data |
+| `oauth_clients`, `oauth_codes`, `access_tokens`, `refresh_tokens` | MCP clients that registered with this runtime, and the runtime's own bearer and OAuth tokens | Codes and tokens are SHA-256 hashes only |
+| `rate_limits` | Per-route, per-IP and per-subject counters | Plaintext counters, swept by the daily cron |
+| `schema_migrations` | The migration ledger: version, name, checksum | Plaintext |
 
-Why two kinds of key: agents call tools with no browser, and teammates in an org each have their own cookie, so project details must be readable by the Worker for any authorised caller. The browser-only key is used where only one browser ever needs the value.
+That is the whole schema. It is one baseline migration (`packages/core/migrations/runtime/0001_init.sql`), applied by the runtime itself on its first request; there is no upgrade series to replay and no second feed — `feed.list` reads these `activity` rows.
 
-Equal values share a lookup hash, so a database reader can tell two projects have the same name without learning it. The HMAC is keyed, so names cannot be guessed offline without the Worker secret.
+Sealing is AES-GCM with a key derived by HKDF-SHA256 from `FIELD_KEY`; the column name is the additional data, so a sealed value cannot be moved to another column. Lookups use a keyed HMAC over the same key, so equal values share a hash but cannot be guessed offline (`apps/runtime/src/seal.ts`).
 
-Rows written before migration 0025 are sealed by the daily job (`apps/cloud/src/seal-legacy.ts`, up to 200 rows per table per run); readers accept both forms until then. Without `TOKEN_ENCRYPTION_KEY` (local dev only) project details stay plaintext and `project_fields_unsealed` is logged once.
+The runtime generates `FIELD_KEY` itself inside `/install` with `crypto.getRandomValues` and writes it to itself as a Worker secret (`apps/runtime/src/install.ts`); it also generates `BOOTSTRAP_TOKEN`, which only a self-hosted install uses to bootstrap its first owner token. The provisioner never sees either, which is why no Flarepunk-side key opens your data. A self-hosted runtime without `FIELD_KEY` stores those columns in plaintext and logs `field_key_missing` once.
 
-Cookie-sealed values are a cache, not a source of truth: a lost or expired cookie makes them unreadable and the next request rescans (a cold load of 1–3 s) or asks you to reconnect.
+### KV `flarepunk-cache`
 
-## Hosted: what passes through but is never stored
+| Key | Holds | Lifetime |
+|---|---|---|
+| `__flarepunk` | The installation marker: `{installationId, createdAt}` | Until the namespace is deleted |
+| `infra:<scriptName>` | The architecture map for one Worker: bindings, routes, hosts, zone settings, sealed like the Project columns | 7 days |
+| `shot:<sha256>` | A JPEG of a Project's public site, plus metadata recording the public URL and when it was captured | 24 hours |
+| `icon:<sha256>` | The site's favicon bytes, plus the same metadata | 24 hours |
+| `shotlock:<key>` | A short lease so one capture runs per key at a time | 60 seconds |
 
-D1 rows and cell edits, KV values, R2 objects, queue and vector payloads, Worker logs and live tail, and secret values you write. Error logs record status and error codes only. D1 error text is not logged because it can echo SQL or values.
+Everything in KV is rebuildable from D1 and the Cloudflare API. The images are pictures of your own public site, stored as they came back.
+
+### The MCP front door `flarepunk-mcp`
+
+Agents do not talk to the runtime directly. They talk to a second Worker in the same account, `flarepunk-mcp` (`apps/mcp`). It has no storage binding and no secret of its own: one service binding to `flarepunk-runtime` and the installation id as a plain var (`apps/mcp/wrangler.json`). It forwards five path shapes and nothing else — `/mcp`, `/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and `/oauth/token` (`apps/mcp/src/index.ts`).
+
+- **What it forwards.** The original path, method, headers and body, with the host rewritten from `flarepunk-mcp.<account>.workers.dev` to `flarepunk-runtime.<account>.workers.dev` and nothing else changed. Two headers travel with it: `x-flarepunk-front-door`, the public origin the agent actually used, and `x-flarepunk-installation`, the installation id both Workers were uploaded with.
+- **The trust rule.** The runtime advertises that front-door origin as its OAuth issuer and as the `resource_metadata` base only when the installation header matches its own `INSTALLATION_ID` in constant time (`apps/runtime/src/http.ts`). A caller on the public internet can send both headers but not the id, so a forged front door is treated as no front door at all. It is a display decision, not an access one: every tool call still needs a runtime bearer or an OAuth token the runtime minted.
+- **The tools.** The `/v1` operations that carry `mcp: true`, plus `activity.list`, `architecture.get` and `database.query` (`apps/runtime/src/mcp.ts`). `database.query` runs one read-only `SELECT` against a D1 database listed in the selected Worker's scanned architecture — an id that is not bound there is `not_found` — and returns at most 100 rows (`apps/runtime/src/connect/d1.ts`).
+- **The activity trail.** Every tool call writes one `activity` row: the tool name, `tool.end` or `tool.error`, and a one-line summary, sealed like the rest of that column. Results and arguments are not stored.
+- **While migrations are broken.** If a migration failed or the database is ahead of the running code, a tool call that would change data is refused with the error code and reads keep working (`apps/runtime/src/index.ts`, `apps/runtime/src/mcp.ts`).
+
+The opt-in relay in front of this Worker is described under [What passes through](#what-passes-through-without-being-stored).
+
+### Nothing in browser storage but four named keys
+
+The dashboard holds the runtime bearer in memory only, so closing the tab ends it. `scripts/boundary-rules.mjs` allows exactly these browser-storage keys and the check fails on any other key or storage API:
+
+- `sessionStorage`: `fp-first-run` (a UI flag), `fp-oauth-pending` (the PKCE verifier and state of a sign-in in flight), `fp-form-stash` (what you typed into a form, across the reload of an update; a field whose name looks like a credential is never stashed).
+- `localStorage`: `fp-runtime-url` (your backend's URL, which is public on the internet).
+
+No cookie is set or read anywhere in Flarepunk (`apps/runtime/src/http.ts`, `apps/dashboard/src/service-apis/transport.ts`, `apps/cloud/src/index.ts`): every route answers CORS for the dashboard origin only and never allows credentials.
 
 ## Retention
 
-A daily cron (`apps/cloud/src/retention.ts`) deletes expired OAuth pending/codes/tokens, sessions idle 12 h or older than 7 days (with their cache), expired or revoked invites, the address on accepted invites, and activity older than 90 days (the newest row per org is kept so sequence numbers never restart).
+The runtime's daily cron (`17 3 * * *`, `apps/runtime/src/index.ts`) runs five steps, each in its own `try` so one failure never skips the next: migrate, refresh the grant, purge, check for a release, finish a pending MCP upload.
+
+The purge (`apps/runtime/src/retention.ts`) deletes:
+
+- expired OAuth codes, access tokens and refresh tokens
+- a spent WebSocket ticket
+- rate-limit counters past their reset time
+- activity older than 90 days, keeping the newest row so the sequence number never restarts
+
+Feedback is not on a timer, and there is no self-serve delete for it: it is the one record Flarepunk keeps, and the endpoint that writes it is the only route that touches it (`apps/cloud/src/allowlist.ts`).
 
 ## Guardrails
 
-- `scripts/check-boundaries.mjs` scans every cloud migration for credential or record-content columns, and fails if the sealed columns are written without `sealForSession`.
-- `scripts/check-boundaries.mjs` also fails if any file inserts into `projects`, `project_resources`, `project_previews`, `project_repos` or `activity` without `sealField`.
-- `apps/cloud/src/privacy.test.ts` proves no plaintext token, hostname, project name, Worker name, label, preview or repo is at rest, that a wrong cookie cannot open sealed data, that no person's name is stored or returned, and that retention runs.
-- There is no endpoint that returns a Cloudflare token. `POST /cloud/v1/connect/token` was removed.
+These are the rules `scripts/check-boundaries.mjs` enforces today, with the shared rule text in `scripts/boundary-rules.mjs`:
 
-## Not yet done
+- **Browser storage** is the allowlist above: three `sessionStorage` keys and one `localStorage` key. Widening it is a reviewed change, not an accident.
+- **No Cloudflare token in the browser.** `CF_API_TOKEN` may appear only in the runtime's env type, the module that calls the API with it, and the example dev vars. The runtime may not touch `localStorage` or `sessionStorage` at all.
+- **One path to the token endpoint on each side.** On the cloud Worker only `apps/cloud/src/provisioner/oauth.ts` may reach `dash.cloudflare.com/oauth2/token`; in the runtime only `grant.ts` and `signin.ts` may. A third caller would be a second place that can mint, rotate or leak the grant.
+- **No key material on the cloud Worker.** `TOKEN_ENCRYPTION_KEY`, `client_secret`, `sealForSession`, `SESSION_KEY`, `FIELD_KEY` and `BOOTSTRAP_TOKEN` fail the check anywhere under `apps/cloud/src`.
+- **No storage or token in the MCP Worker or the relay.** `apps/mcp` fails on `CF_API_TOKEN`, `BOOTSTRAP_TOKEN` or any browser-storage access, and `env.DB` fails anywhere under `apps/cloud/src/relay.ts`, the same rule the provisioner is held to (`scripts/boundary-rules.mjs`).
+- **Cloud migrations carry no credential or record-content columns**, and the replayed table set is the operator allowlist.
+- **Project-level rows are sealed.** Any file that inserts into `projects`, `project_resources`, `project_previews`, `project_repos` or `activity` must import `sealField`; the one exemption is the `/v1` operation set the CLI uses.
+- **No credential-shaped log line** in the runtime.
+- **No real email address or account subdomain** in source, configs or scripts; placeholders only, with real values in `.dev.vars` or Worker secrets.
 
-Data requests (D1, KV, R2, logs) for hosted Connect still proxy through our Worker. Routing them through a runtime Worker in the user's own account would remove even in-memory access. That is a design change, not a patch.
+The tests that keep these honest: `apps/cloud/src/provisioner/*.test.ts` (the provisioner writes nothing, seals the continuation, and verifies the release before any write), `apps/cloud/src/relay.test.ts`, `apps/cloud/src/feedback.test.ts`, `apps/mcp/src/test/index.test.ts`, `apps/runtime/src/test/install.test.ts`, `apps/runtime/src/test/grant.test.ts`, `apps/runtime/src/test/mcp.test.ts`, `apps/runtime/src/test/retention.test.ts` and `apps/runtime/src/test/boundary-rules.test.ts`.
+
+## Open items
+
+These are known gaps, not marketing footnotes. Each one is a claim we do not make until it is closed.
+
+| Item | What is true today |
+|---|---|
+| Idle refresh-token lifetime | Started on 2026-12-09, not yet measured. The test grant is live: the clock starts when the operator approves it in the browser, and the re-runs happen 24 hours and 7 days after that. The script resumes the saved grant and prints how long it idled. Meanwhile the runtime's daily cron refreshes the grant so it never idles for more than a day (`apps/runtime/src/index.ts`), which covers normal use. |
+| Leftover resources in Flarepunk's account | The dead Worker, database and bucket are gone: the pre-close-out `flarepunk-connect` Worker (with its `app.flarepunk.com/connect/v1/*` route), the old `flarepunk-cloud` D1 database and the `flarepunk-previews` R2 bucket were deleted on 2026-12-10, after exporting the database to an offline backup outside the repo (`artifacts/ops/cleanup.json`). What is left needs account-admin access, which the release credentials do not have, so the operator removes it by hand: the superseded OAuth clients "Flarepunk Dashboard", "Flarepunk MCP" and "flarepunk-local"; the "flarepunk-phase0-test (delete me)" client, which stays until 2026-12-17 because the idle refresh-token test uses it; and the `cloudflare_oauth_client_publisher=d636d6436c816e26b27f4716506b1c26` TXT record, which can go once the Dashboard client is deleted. Nothing in the current code binds or calls any of them. |
+| The release workflow's R2 token | Scoped to the account rather than to the bucket: Cloudflare rejected bucket-level resource scoping for it (HTTP 400). It is reachable only from the tagged `release` environment, and it is the only credential the publish job uses. |
+| Project names written by the CLI | A Project created through the `/v1` operations keeps its name in plain text (`apps/runtime/src/handlers.ts`). Sealing that path is a separate change; the exemption is recorded in `scripts/boundary-rules.mjs`. |
+| Token refresh never passes through Flarepunk | True for the code as written, and confirmed against our own public client on 2026-12-09 (`docs/plans/user-owned-data.md`, Phase 0). It stays an open item until that client has refreshed past the idle window above. |
+| "Designed to run comfortably within Cloudflare's free tier" | Deliberately soft. Normal use sits far below the limits; the tightest are D1 writes, KV writes and Browser Run minutes. We do not promise that it is free. |

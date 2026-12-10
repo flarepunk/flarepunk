@@ -77,7 +77,6 @@ export type WorkerPaneContext = {
   openUrl: string;
   freeTierEligible: boolean;
   isPrimary: boolean;
-  cloudOrigin: string;
   onRefresh?: () => void;
 };
 
@@ -188,7 +187,6 @@ function ServiceBody({
       view={view}
       resource={fallbackResource(view)}
       workers={[]}
-      cloudOrigin=""
       preview={false}
       productionTarget={null}
     />
@@ -478,7 +476,6 @@ function WorkerBody({ tab, pane }: { tab: WorkerTab; pane: WorkerPaneContext | n
   if (tab === "logs") {
     return (
       <WorkerLogs
-        cloudOrigin={pane?.cloudOrigin ?? ""}
         script={pane?.worker?.script ?? ""}
         logsEnabled={pane?.worker?.settings?.observabilityLogs ?? null}
       />
@@ -533,18 +530,17 @@ function WorkerOverview({ pane }: { pane: WorkerPaneContext | null }) {
   const settings = { ...worker?.settings, ...overlay.settings };
   const hits = workerHits(worker, pane?.routes ?? [], pane?.openUrl ?? "");
   const triggers = workerTriggers(worker, hits.length);
-  const canEdit = Boolean(pane?.cloudOrigin && script);
+  const canEdit = Boolean(script);
 
   async function save(write: WorkerConfigWrite, next: WorkerOverlay) {
-    if (!pane?.cloudOrigin) return;
     setBusy(true);
     setNotice("");
     try {
-      await connectWorkerConfig(pane.cloudOrigin, write);
+      await connectWorkerConfig(write);
       setOverlay((current) => ({ ...current, ...next, settings: { ...current.settings, ...next.settings } }));
       setModal(null);
       setConfirm(null);
-      pane.onRefresh?.();
+      pane?.onRefresh?.();
     } catch (error) {
       setNotice(configError(error));
     } finally {
@@ -553,14 +549,14 @@ function WorkerOverview({ pane }: { pane: WorkerPaneContext | null }) {
   }
 
   async function toggle(op: "logs" | "placement", enabled: boolean) {
-    if (!pane?.cloudOrigin || !script || toggleBusy) return;
+    if (!script || toggleBusy) return;
     const key = op === "logs" ? "observabilityLogs" : "smartPlacement";
     const previous = overlay;
     setToggleBusy(op);
     setOverlay((current) => ({ ...current, settings: { ...current.settings, [key]: enabled } }));
     try {
-      await connectWorkerConfig(pane.cloudOrigin, { script, op, enabled });
-      pane.onRefresh?.();
+      await connectWorkerConfig({ script, op, enabled });
+      pane?.onRefresh?.();
     } catch (error) {
       setOverlay(previous);
       setNotice(configError(error));
@@ -570,14 +566,14 @@ function WorkerOverview({ pane }: { pane: WorkerPaneContext | null }) {
   }
 
   async function openVariable(name: string) {
-    if (!pane?.cloudOrigin || !script) return;
+    if (!script) return;
     if (!name) {
       setModal({ kind: "variable", name: "", value: "" });
       return;
     }
     setNotice("");
     try {
-      const rows = await connectWorkerVars(pane.cloudOrigin, script);
+      const rows = await connectWorkerVars(script);
       setOverlay((current) => ({ ...current, vars: rows }));
       setModal({ kind: "variable", name, value: rows.find((row) => row.name === name)?.value ?? "" });
     } catch (error) {
@@ -593,10 +589,10 @@ function WorkerOverview({ pane }: { pane: WorkerPaneContext | null }) {
           <NameRow value={script} href={script ? cloudflareDashUrl("worker", script) : null} />
           <IdRow value={script} />
         </ul>
-        <LastBuild cloudOrigin={pane?.cloudOrigin ?? ""} script={script} />
+        <LastBuild script={script} />
       </div>
       <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-5 py-4">
-        <Last24Hours cloudOrigin={pane?.cloudOrigin ?? ""} script={script} freeTierEligible={pane?.freeTierEligible ?? false} />
+        <Last24Hours script={script} freeTierEligible={pane?.freeTierEligible ?? false} />
       </div>
       <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-5 py-4">
         <SectionHead
@@ -828,15 +824,14 @@ function WorkerOverview({ pane }: { pane: WorkerPaneContext | null }) {
           onClose={() => setModal(null)}
           onSubmit={(date, nodejs) => {
             void (async () => {
-              if (!pane?.cloudOrigin) return;
               setBusy(true);
               setNotice("");
               try {
-                if (date !== (settings.compatibilityDate ?? "")) await connectWorkerConfig(pane.cloudOrigin, { script, op: "compat", date });
-                if (nodejs !== (settings.nodejsCompat === true)) await connectWorkerConfig(pane.cloudOrigin, { script, op: "nodejs", enabled: nodejs });
+                if (date !== (settings.compatibilityDate ?? "")) await connectWorkerConfig({ script, op: "compat", date });
+                if (nodejs !== (settings.nodejsCompat === true)) await connectWorkerConfig({ script, op: "nodejs", enabled: nodejs });
                 setOverlay((current) => ({ ...current, settings: { ...current.settings, compatibilityDate: date, nodejsCompat: nodejs } }));
                 setModal(null);
-                pane.onRefresh?.();
+                pane?.onRefresh?.();
               } catch (error) {
                 setNotice(configError(error));
               } finally {
@@ -885,16 +880,16 @@ function SectionHead({ title, aside }: { title: string; aside?: ReactNode }) {
   );
 }
 
-function LastBuild({ cloudOrigin, script }: { cloudOrigin: string; script: string }) {
+function LastBuild({ script }: { script: string }) {
   const [build, setBuild] = useState<LatestBuild | null>(null);
   useEffect(() => {
-    if (!cloudOrigin || !script) {
+    if (!script) {
       setBuild(null);
       return;
     }
     const controller = new AbortController();
     setBuild(null);
-    void connectLatestBuild(cloudOrigin, script, controller.signal)
+    void connectLatestBuild(script, controller.signal)
       .then(setBuild)
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -902,7 +897,7 @@ function LastBuild({ cloudOrigin, script }: { cloudOrigin: string; script: strin
         }
       });
     return () => controller.abort();
-  }, [cloudOrigin, script]);
+  }, [script]);
   const heading = build?.outcome ? outcomeLabel(build.outcome) : build?.status === "none" ? "External build" : "Last build";
   return (
     <>
@@ -1014,22 +1009,22 @@ function formatDuration(ms: number): string {
   return `${hours}h ${min % 60}m`;
 }
 
-function Last24Hours({ cloudOrigin, script, freeTierEligible }: { cloudOrigin: string; script: string; freeTierEligible: boolean }) {
+function Last24Hours({ script, freeTierEligible }: { script: string; freeTierEligible: boolean }) {
   const [metrics, setMetrics] = useState<WorkerMetrics | null>(null);
   useEffect(() => {
-    if (!cloudOrigin || !script) {
+    if (!script) {
       setMetrics(null);
       return;
     }
     const controller = new AbortController();
     setMetrics(null);
-    void connectWorkerMetrics(cloudOrigin, script, controller.signal)
+    void connectWorkerMetrics(script, controller.signal)
       .then(setMetrics)
       .catch(() => {
         if (!controller.signal.aborted) setMetrics({ status: "unavailable", requests: 0, errors: 0, requestsPrior: 0, cpuP50Ms: null, cpuP99Ms: null, requestBars: [], errorBars: [] });
       });
     return () => controller.abort();
-  }, [cloudOrigin, script]);
+  }, [script]);
   const loading = metrics === null;
   const ready = metrics?.status === "ok";
   const requests = metrics?.requests ?? 0;

@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type BrowserRange = "24h" | "7d" | "30d";
 export type RunTone = "ok" | "warn" | "fail" | "info";
@@ -45,35 +45,22 @@ export type BrowserRuns = {
   truncated: boolean;
 };
 
-function post<T>(cloudOrigin: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return cloudPost<T>(cloudOrigin, "/cloud/v1/connect/services/browser", body);
-  return fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/browser`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  }).then(async (response) => {
-    const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-    if (!response.ok) throw new Error(data.error || "request_failed");
-    return data;
-  });
+function post<T>(body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  return connectPost<T>("/connect/services/browser", body, signal);
 }
 
 export function connectBrowserOverview(
-  cloudOrigin: string,
   id: string,
   range: BrowserRange,
   signal?: AbortSignal,
 ): Promise<BrowserOverview> {
-  return post<BrowserOverview>(cloudOrigin, { action: "overview", id, range }, signal);
+  return post<BrowserOverview>({ action: "overview", id, range }, signal);
 }
 
 export function connectBrowserRuns(
-  cloudOrigin: string,
   id: string,
   range: BrowserRange,
   signal?: AbortSignal,
 ): Promise<BrowserRuns> {
-  return post<BrowserRuns>(cloudOrigin, { action: "runs", id, range }, signal);
+  return post<BrowserRuns>({ action: "runs", id, range }, signal);
 }

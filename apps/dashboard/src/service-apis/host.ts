@@ -1,4 +1,4 @@
-import { cloudPost, origin } from "./transport.ts";
+import { connectPost } from "./transport.ts";
 
 export type HostDnsRecord = {
   id?: string;
@@ -90,133 +90,102 @@ export type HostEdgeSetting = "https" | "bot_fight" | "canonical" | "waf";
 
 type HostPost = Record<string, unknown> & { action: string; host: string };
 
-function post<T>(cloudOrigin: string, body: HostPost): Promise<T> {
-  return cloudPost<T>(cloudOrigin, "/cloud/v1/connect/services/host", body);
+function post<T>(body: HostPost): Promise<T> {
+  return connectPost<T>("/connect/services/host", body);
 }
 
-export async function connectHostHealth(
-  cloudOrigin: string,
+export function connectHostHealth(
   body: { host: string; zoneId?: string; script?: string; type?: string; hosts?: string[] },
   signal?: AbortSignal,
 ): Promise<HostHealth> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/host`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "health", ...body }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as HostHealth & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
-  return data;
+  return connectPost<HostHealth>("/connect/services/host", { action: "health", ...body }, signal);
 }
 
 export async function connectHostAnalytics(
-  cloudOrigin: string,
   host: string,
   zoneId: string,
   signal?: AbortSignal,
 ): Promise<HostAnalytics> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/host`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "analytics", host, zoneId }),
-    signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as HostAnalytics & { error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
+  const data = await connectPost<HostAnalytics>("/connect/services/host", { action: "analytics", host, zoneId }, signal);
   return {
     dns: data.dns ?? { total: null, bars: null },
     http: data.http ?? { total: null, bars: null },
   };
 }
 
-export function connectHostSsl(cloudOrigin: string, host: string, zoneId: string, value: "off" | "flexible" | "full" | "strict"): Promise<{ ssl?: string | null }> {
-  return post(cloudOrigin, { action: "ssl", host, zoneId, value });
+export function connectHostSsl(host: string, zoneId: string, value: "off" | "flexible" | "full" | "strict"): Promise<{ ssl?: string | null }> {
+  return post({ action: "ssl", host, zoneId, value });
 }
 
-export function connectHostMinTls(cloudOrigin: string, host: string, zoneId: string, value: "1.0" | "1.1" | "1.2" | "1.3"): Promise<{ minTls?: string | null }> {
-  return post(cloudOrigin, { action: "min_tls", host, zoneId, value });
+export function connectHostMinTls(host: string, zoneId: string, value: "1.0" | "1.1" | "1.2" | "1.3"): Promise<{ minTls?: string | null }> {
+  return post({ action: "min_tls", host, zoneId, value });
 }
 
 export function connectHostEdge(
-  cloudOrigin: string,
   host: string,
   zoneId: string,
   setting: HostEdgeSetting,
   value: "on" | "off",
 ): Promise<{ ok: true } & Record<string, unknown>> {
-  return post(cloudOrigin, { action: "edge", host, zoneId, setting, value });
+  return post({ action: "edge", host, zoneId, setting, value });
 }
 
 export function connectHostSubdomain(
-  cloudOrigin: string,
   host: string,
   script: string,
   action: "workers_dev" | "version_urls",
   value: boolean,
 ): Promise<{ enabled: boolean | null; versionUrls: boolean | null }> {
-  return post(cloudOrigin, { action, host, script, value });
+  return post({ action, host, script, value });
 }
 
 export async function connectHostDnsList(
-  cloudOrigin: string,
   host: string,
   zoneId: string,
   signal?: AbortSignal,
 ): Promise<{ records: HostDnsRecord[] | null }> {
-  const response = await fetch(`${origin(cloudOrigin)}/cloud/v1/connect/services/host`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "dns_list", host, zoneId }),
+  const data = await connectPost<{ records?: HostDnsRecord[] | null }>(
+    "/connect/services/host",
+    { action: "dns_list", host, zoneId },
     signal,
-  });
-  const data = (await response.json().catch(() => ({}))) as { records?: HostDnsRecord[] | null; error?: string };
-  if (!response.ok) throw new Error(data.error || "request_failed");
+  );
   return { records: data.records ?? null };
 }
 
 export function connectHostDnsCreate(
-  cloudOrigin: string,
   host: string,
   zoneId: string,
   draft: HostDnsDraft,
 ): Promise<{ record: HostDnsRecord }> {
-  return post(cloudOrigin, { action: "dns_create", host, zoneId, ...draft });
+  return post({ action: "dns_create", host, zoneId, ...draft });
 }
 
 export function connectHostDnsUpdate(
-  cloudOrigin: string,
   host: string,
   zoneId: string,
   id: string,
   draft: HostDnsDraft,
 ): Promise<{ record: HostDnsRecord }> {
-  return post(cloudOrigin, { action: "dns_update", host, zoneId, id, ...draft });
+  return post({ action: "dns_update", host, zoneId, id, ...draft });
 }
 
 export function connectHostDnsDelete(
-  cloudOrigin: string,
   host: string,
   zoneId: string,
   id: string,
 ): Promise<{ ok: true; deleted: string }> {
-  return post(cloudOrigin, { action: "dns_delete", host, zoneId, id });
+  return post({ action: "dns_delete", host, zoneId, id });
 }
 
 type HostRuleTarget = { host: string; zoneId: string; script: string; hosts: string[] };
 
 export function connectHostRuleCreate(
-  cloudOrigin: string,
   body: HostRuleTarget & { phase: HostRulePhase; name: string; path?: string; config?: HostRuleConfig },
 ): Promise<{ ok: true; rule: HostRule }> {
-  return post(cloudOrigin, { action: "rule_create", ...body });
+  return post({ action: "rule_create", ...body });
 }
 
 export function connectHostRuleUpdate(
-  cloudOrigin: string,
   body: HostRuleTarget & {
     id: string;
     rulesetId: string;
@@ -227,19 +196,17 @@ export function connectHostRuleUpdate(
     config?: HostRuleConfig;
   },
 ): Promise<{ ok: true; rule: HostRule }> {
-  return post(cloudOrigin, { action: "rule_update", ...body });
+  return post({ action: "rule_update", ...body });
 }
 
 export function connectHostRuleEnable(
-  cloudOrigin: string,
   body: HostRuleTarget & { id: string; rulesetId: string; enabled: boolean },
 ): Promise<{ ok: true; rule: HostRule }> {
-  return post(cloudOrigin, { action: "rule_enable", ...body });
+  return post({ action: "rule_enable", ...body });
 }
 
 export function connectHostRuleDelete(
-  cloudOrigin: string,
   body: HostRuleTarget & { id: string; rulesetId: string },
 ): Promise<{ ok: true; deleted: string }> {
-  return post(cloudOrigin, { action: "rule_delete", ...body });
+  return post({ action: "rule_delete", ...body });
 }

@@ -79,7 +79,7 @@ test("a hidden tab does not check on events or on the timer", async () => {
   assert.equal(t.stats().fetches, 0);
 });
 
-test("a 30 minute timer checks while visible", async () => {
+test("a 5 minute timer checks while visible", async () => {
   const t = setup(["a"]);
   t.check.start();
   assert.equal(t.stats().intervalMs, VERSION_INTERVAL_MS);

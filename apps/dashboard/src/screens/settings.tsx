@@ -1,37 +1,68 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Text } from "@cloudflare/kumo/components/text";
-import { useEffect, useState } from "react";
-import { connectUpdateProject } from "../connect-api.ts";
+import { useEffect, useRef, useState } from "react";
+import { connectSettingsBackup, connectUpdateProject, type SettingsBackup } from "../connect-api.ts";
 import { clampDisplayName, DISPLAY_NAME_MAX, isDisplayName } from "../display-name.ts";
+import { registerFormStash, takeStashedForm } from "../form-stash.ts";
 import { ErrorText, Page } from "./page.tsx";
 
+/** The form-stash id of the project name field (form-stash.ts restores it after an update reload). */
+const SETTINGS_STASH_ID = "settings";
+
+type BackupView = { status: "loading" } | { status: "ready"; backup: SettingsBackup | null } | { status: "failed" };
+
+/** The bookmark's timestamp as a date; anything unreadable is shown as it came. */
+function backupTime(at: string): string {
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? at : new Date(time).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
 export function Settings({
-  cloudOrigin,
   project,
   workerName,
   onChangeWorker,
   onRenamed,
   onDeleted,
 }: {
-  cloudOrigin: string;
   project: { id: string; name: string } | null;
   workerName: string;
   onChangeWorker: () => void;
   onRenamed: (name: string) => void;
   onDeleted: () => Promise<void>;
 }) {
-  const [name, setName] = useState(project?.name ?? "");
+  // A draft the user had typed when an update reloaded the page. `undefined` is "not read yet": React may invoke the
+  // initializer twice (StrictMode), and the stash is taken exactly once per page load.
+  const draft = useRef<string | null | undefined>(undefined);
+  if (draft.current === undefined) draft.current = takeStashedForm(SETTINGS_STASH_ID)?.name ?? null;
+  const [name, setName] = useState(draft.current || project?.name || "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [backup, setBackup] = useState<BackupView>({ status: "loading" });
 
   useEffect(() => {
-    setName(project?.name ?? "");
+    setName(draft.current || (project?.name ?? ""));
     setError("");
     setConfirming(false);
   }, [project?.id, project?.name]);
+
+  useEffect(() => registerFormStash(SETTINGS_STASH_ID, () => [{ name: "name", value: name }]), [name]);
+
+  useEffect(() => {
+    let cancelled = false;
+    connectSettingsBackup()
+      .then((next) => {
+        if (!cancelled) setBackup({ status: "ready", backup: next });
+      })
+      .catch(() => {
+        if (!cancelled) setBackup({ status: "failed" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function rename() {
     if (!project) return;
@@ -43,7 +74,7 @@ export function Settings({
     setError("");
     setSaving(true);
     try {
-      const updated = await connectUpdateProject(cloudOrigin, { id: project.id, name: next });
+      const updated = await connectUpdateProject({ id: project.id, name: next });
       onRenamed(updated.name);
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "request_failed");
@@ -86,28 +117,24 @@ export function Settings({
 
       <section className="flex flex-col gap-3 border-t border-kumo-line pt-4">
         <Text as="h2" bold>
-          Project name
+          Backup
         </Text>
-        <Text variant="secondary">Renaming the project does not change the Worker name.</Text>
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void rename();
-          }}
-        >
-          <Input
-            value={name}
-            onChange={(event) => setName(clampDisplayName(event.target.value))}
-            placeholder="Project name"
-            maxLength={DISPLAY_NAME_MAX}
-            disabled={!project || saving || deleting}
-            aria-label="Project name"
-          />
-          <Button type="submit" variant="primary" disabled={!project || saving || deleting || name.trim() === (project?.name ?? "")}>
-            Save
-          </Button>
-        </form>
+        {backup.status === "loading" ? (
+          <Text variant="secondary">Checking the last database upgrade…</Text>
+        ) : backup.status === "failed" ? (
+          <Text variant="secondary">Could not read the backup point.</Text>
+        ) : backup.backup ? (
+          <>
+            <Text variant="secondary">
+              Before the last database upgrade{backup.backup.at ? ` (${backupTime(backup.backup.at)})` : ""} Flarepunk saved a
+              Time Travel bookmark at schema {backup.backup.fromSchema}. Quote it to support if your data ever needs
+              restoring.
+            </Text>
+            <p className="font-mono text-[12px] break-all text-kumo-default">{backup.backup.bookmark}</p>
+          </>
+        ) : (
+          <Text variant="secondary">No database upgrade has run on this installation yet.</Text>
+        )}
       </section>
 
       <section className="flex flex-col gap-3 rounded-lg border border-kumo-danger/40 p-4">

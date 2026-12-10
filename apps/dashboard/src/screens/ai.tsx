@@ -9,12 +9,10 @@ import { Panel, Skeleton } from "./overview/parts.tsx";
 import { UnavailableCell } from "./storage/browser.tsx";
 
 export function Ai({
-  cloudOrigin,
   resolved,
   connected,
   scriptName,
 }: {
-  cloudOrigin: string;
   resolved: boolean;
   connected: boolean;
   scriptName: string;
@@ -26,11 +24,11 @@ export function Ai({
   const needsConnect = resolved && (!connected || !scriptName);
 
   useEffect(() => {
-    if (!resolved || needsConnect || !cloudOrigin) return;
+    if (!resolved || needsConnect) return;
     let cancelled = false;
     setListError("");
     setLoading(true);
-    void connectAiBindings(cloudOrigin)
+    void connectAiBindings()
       .then((next) => {
         if (!cancelled) setCatalog(next);
       })
@@ -46,7 +44,7 @@ export function Ai({
     return () => {
       cancelled = true;
     };
-  }, [cloudOrigin, needsConnect, resolved]);
+  }, [needsConnect, resolved]);
 
   const rows = catalog?.bindings ?? [];
   const visible = useMemo(() => {

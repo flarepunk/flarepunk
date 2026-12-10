@@ -2,6 +2,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Combobox } from "@cloudflare/kumo/components/combobox";
 import { Separator } from "@cloudflare/kumo/primitives/separator";
 import { CaretUpDownIcon, PlusIcon } from "@phosphor-icons/react";
+import type { MediaRequest } from "../authorized-media.ts";
 import { Mark } from "./mark.tsx";
 
 /** Show stored ids like `my-cool_app` as `My Cool App`. */
@@ -14,7 +15,7 @@ export function friendlyName(name: string): string {
     .replace(/\S+/g, (word) => word[0]!.toUpperCase() + word.slice(1));
 }
 
-export type ProjectOption = { id: string; name: string; workers: string[]; icon?: string };
+export type ProjectOption = { id: string; name: string; workers: string[]; icon?: MediaRequest };
 
 export function projectMeta(project: ProjectOption | null): string {
   if (!project) return "Select a project";
@@ -83,7 +84,7 @@ export function ProjectSwitch({
           </>
         ) : (
           <>
-            <Mark name={project?.name} src={project?.icon} onReady={project && onIcon ? () => onIcon(project.id) : undefined} />
+            <Mark name={project?.name} icon={project?.icon} onReady={project && onIcon ? () => onIcon(project.id) : undefined} />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-[14px] font-medium leading-[18px] text-hyper-ink" title={project?.name ? friendlyName(project.name) : undefined}>
                 {project?.name ? friendlyName(project.name) : "Select project"}
@@ -109,7 +110,7 @@ export function ProjectSwitch({
               return (
                 <Combobox.Item key={item.id} value={item} className="grid-cols-[minmax(0,1fr)_16px]">
                   <span className="flex min-w-0 items-center gap-2">
-                    <Mark name={item.name} src={item.icon} />
+                    <Mark name={item.name} icon={item.icon} />
                     <span className="min-w-0 truncate text-hyper-ink" title={label}>
                       {label}
                     </span>

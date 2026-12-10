@@ -4,5 +4,8 @@
     "types": ["@cloudflare/workers-types"],
     "lib": ["ES2022"]
   },
-  "include": ["src"]
+  "include": ["src"],
+  // The boundary-rule test imports the shared scripts/boundary-rules.mjs and node:test, which this app's Workers-typed
+  // tsconfig has no declarations for (same reason apps/runtime excludes src/test). `node scripts/test.mjs` runs it.
+  "exclude": ["src/boundary-rules.test.ts"]
 }

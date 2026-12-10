@@ -42,13 +42,11 @@ function message(reason: unknown): string {
 }
 
 export function Organization({
-  cloudOrigin,
   org,
   accountEmail,
   onChanged,
   onLeft,
 }: {
-  cloudOrigin: string;
   org: OrgRef | null;
   /** The signed-in Cloudflare email, to spot the current member's own row. */
   accountEmail: string;
@@ -77,16 +75,16 @@ export function Organization({
     setData(null);
     setLink("");
     setError("");
-    connectOrgMembers(cloudOrigin, controller.signal)
+    connectOrgMembers(controller.signal)
       .then(setData)
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) setError(message(reason));
       });
     return () => controller.abort();
-  }, [cloudOrigin, orgId]);
+  }, [orgId]);
 
   async function reload() {
-    setData(await connectOrgMembers(cloudOrigin));
+    setData(await connectOrgMembers());
   }
 
   async function run(action: () => Promise<void>) {
@@ -103,14 +101,14 @@ export function Organization({
 
   const rename = () =>
     run(async () => {
-      const saved = await connectOrgRename(cloudOrigin, name.trim());
+      const saved = await connectOrgRename(name.trim());
       setName(saved);
       onChanged();
     });
 
   const invite = () =>
     run(async () => {
-      const created = await connectInviteCreate(cloudOrigin, email.trim());
+      const created = await connectInviteCreate(email.trim());
       setLink(created.link);
       setEmail("");
       await reload();
@@ -118,20 +116,20 @@ export function Organization({
 
   const revoke = (id: string) =>
     run(async () => {
-      await connectInviteRevoke(cloudOrigin, id);
+      await connectInviteRevoke(id);
       await reload();
     });
 
   const remove = (member: OrgMember) =>
     run(async () => {
-      await connectMemberRemove(cloudOrigin, member.account_id);
+      await connectMemberRemove(member.account_id);
       setConfirm(null);
       await reload();
     });
 
   const leave = () =>
     run(async () => {
-      await connectOrgLeave(cloudOrigin);
+      await connectOrgLeave();
       setConfirm(null);
       onLeft();
     });

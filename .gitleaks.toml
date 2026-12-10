@@ -1,9 +1,16 @@
-# gitleaks config: default rules, plus allowlisted documentation placeholders.
+# gitleaks config: default rules, plus allowlisted documentation placeholders and non-secret public values.
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Documentation placeholders"
+description = "Documentation placeholders and non-secret public values"
 regexes = [
+  # Documentation placeholder client id.
   '''a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4''',
+  # Public OAuth client id (token_endpoint_auth_method none, no secret): production.
+  '''a44ab5c14746fc81e6f8a65feb940bf8''',
+  # Public OAuth client id (token_endpoint_auth_method none, no secret): local dev.
+  '''d14128db61ebbedca8a45db99c93b281''',
+  # Fake test fixture: the provisioner tests seal with this literal and never reach a real Worker.
+  '''test-seal-key-0123456789abcdef''',
 ]

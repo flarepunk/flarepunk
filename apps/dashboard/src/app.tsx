@@ -956,6 +956,7 @@ export function App() {
         <SupportModal
           cloudOrigin={config.cloudOrigin}
           project={project?.name ?? connection?.scriptName ?? ""}
+          accountEmail={connection?.email ?? ""}
           initialKind={feedback}
           onClose={() => setFeedback(null)}
         />

@@ -7,7 +7,7 @@ import {
   LockSimpleIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { sourceUrl } from "../../attribution.ts";
+import { LEARN_MORE_URL, sourceUrl } from "../../attribution.ts";
 import type { DashboardConfig } from "../../config.ts";
 import type { ConnectStatus } from "../../connect-api.ts";
 import { progressFor } from "../../connect-progress.ts";
@@ -157,24 +157,18 @@ function IdleBody({
           Connect to Cloudflare
           <ArrowRightIcon />
         </button>
-        {config.docsUrl || config.repoUrl ? (
-          <div className="fp-start-secondary-row">
-            {config.docsUrl ? (
-              <a className="fp-start-secondary" href={config.docsUrl} target="_blank" rel="noreferrer">
-                <BookOpenIcon />
-                Learn more
-                <ArrowSquareOutIcon className="fp-start-external" />
-              </a>
-            ) : null}
-            {config.repoUrl ? (
-              <a className="fp-start-secondary" href={config.repoUrl} target="_blank" rel="noreferrer">
-                <GithubLogoIcon />
-                View on GitHub
-                <ArrowSquareOutIcon className="fp-start-external" />
-              </a>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="fp-start-secondary-row">
+          <a className="fp-start-secondary" href={config.docsUrl || LEARN_MORE_URL} target="_blank" rel="noreferrer">
+            <BookOpenIcon />
+            Learn more
+            <ArrowSquareOutIcon className="fp-start-external" />
+          </a>
+          <a className="fp-start-secondary" href={sourceUrl(config.repoUrl)} target="_blank" rel="noreferrer">
+            <GithubLogoIcon />
+            View on GitHub
+            <ArrowSquareOutIcon className="fp-start-external" />
+          </a>
+        </div>
         <p className="fp-start-terms fp-start-first-connect">
           Running the first time?{" "}
           <a href={firstConnect} target="_blank" rel="noreferrer">

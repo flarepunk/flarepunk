@@ -1,5 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { defineConfig, type Plugin } from "vite";
 
@@ -22,6 +23,26 @@ function buildVersion(): Plugin {
       this.emitFile({ type: "asset", fileName: "version.json", source: body });
     },
   };
+}
+
+/**
+ * The release this build belongs to, as `X.Y.Z`: `FP_VERSION` when the release pipeline sets it, else the newest
+ * `vX.Y.Z` git tag reachable from HEAD (the same tag scripts/release/build.mjs versions from), else "". Shown in the
+ * account menu footer, so cutting a tag is all it takes to update it.
+ */
+function releaseVersion(): Plugin {
+  let version = process.env.FP_VERSION?.trim().replace(/^v/, "") ?? "";
+  if (!version) {
+    try {
+      version = execSync("git describe --tags --match 'v[0-9]*' --abbrev=0", { stdio: ["ignore", "pipe", "ignore"] })
+        .toString()
+        .trim()
+        .replace(/^v/, "");
+    } catch {
+      version = "";
+    }
+  }
+  return { name: "release-version", config: () => ({ define: { __FP_VERSION__: JSON.stringify(version) } }) };
 }
 
 function localConfig(): Plugin {
@@ -52,7 +73,7 @@ function localConfig(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [buildVersion(), localConfig(), tailwindcss(), react()],
+  plugins: [buildVersion(), releaseVersion(), localConfig(), tailwindcss(), react()],
   server: {
     port: 5173,
     // Only the cloud Worker's routes are proxied: the provisioner, and the three operator endpoints (feedback,

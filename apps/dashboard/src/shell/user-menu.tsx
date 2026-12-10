@@ -2,10 +2,13 @@ import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Avatar } from "@cloudflare/kumo/primitives/avatar";
-import { BuildingsIcon, CodeIcon, HeadsetIcon, LinkIcon, SignOutIcon } from "@phosphor-icons/react";
+import { BuildingsIcon, GithubLogoIcon, HeadsetIcon, LinkIcon, SignOutIcon } from "@phosphor-icons/react";
 import { LICENSE_ID, SOURCE_URL, sourceUrl } from "../attribution.ts";
 import { shortAccountId } from "../connect-api.ts";
 import { runtimeOrigin } from "../service-apis/transport.ts";
+
+/** Release version baked in at build time (vite.config.ts `releaseVersion`). */
+const APP_VERSION = typeof __FP_VERSION__ === "string" ? __FP_VERSION__ : "";
 
 export type Account = { name: string; detail: string };
 
@@ -109,8 +112,8 @@ export function UserMenu({
         <DropdownMenu.Item icon={HeadsetIcon} onClick={onSupport}>
           Contact Support
         </DropdownMenu.Item>
-        <DropdownMenu.Item icon={CodeIcon} onClick={() => window.open(sourceUrl(repoUrl), "_blank", "noopener,noreferrer")}>
-          About Flarepunk
+        <DropdownMenu.Item icon={GithubLogoIcon} onClick={() => window.open(sourceUrl(repoUrl), "_blank", "noopener,noreferrer")}>
+          View GitHub
         </DropdownMenu.Item>
         <DropdownMenu.Separator />
         <DropdownMenu.Item icon={SignOutIcon} variant="danger" onClick={onLogout}>
@@ -124,6 +127,7 @@ export function UserMenu({
             Flarepunk
           </a>
           , © Aubry LLC. {LICENSE_ID}.
+          {APP_VERSION ? <span className="mt-0.5 block font-mono text-hyper-muted">v{APP_VERSION}</span> : null}
         </p>
       </DropdownMenu.Content>
     </DropdownMenu>

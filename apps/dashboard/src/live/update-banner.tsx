@@ -1,8 +1,8 @@
-import { Banner } from "@cloudflare/kumo/components/banner";
 import { useEffect, useState } from "react";
 import { fetchRuntimeHealth, updateAndReload } from "../runtime-update.ts";
 import { applyHealth } from "../update-state.ts";
 import { createUpdateCheck } from "./update-check.ts";
+import { ShellBanner } from "./shell-banner.tsx";
 import { useUpdateState } from "./use-update-state.ts";
 
 export const UPDATE_READY_TEXT = "A new version is ready.";
@@ -41,19 +41,15 @@ export function UpdateBanner() {
   if (state.breaking || state.migrationFailed) return null;
   if (state.additive) {
     return (
-      <Banner
+      <ShellBanner
         title={UPDATE_READY_TEXT}
         description="Update your runtime and reload this page to pick it up."
-        action={
-          <Banner.Action disabled={busy} onClick={() => void run()}>
-            {busy ? "Updating…" : "Update & reload"}
-          </Banner.Action>
-        }
+        action={{ label: "Update & reload", busyLabel: "Updating…", busy, onClick: () => void run() }}
       />
     );
   }
   if (state.updateFailed || failed) {
-    return <Banner variant="alert" description={UPDATE_FAILED_TEXT} />;
+    return <ShellBanner tone="alert" description={UPDATE_FAILED_TEXT} />;
   }
   return null;
 }

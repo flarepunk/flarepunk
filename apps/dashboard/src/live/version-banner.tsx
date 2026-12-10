@@ -1,5 +1,5 @@
-import { Banner } from "@cloudflare/kumo/components/banner";
 import { useEffect, useState } from "react";
+import { ShellBanner } from "./shell-banner.tsx";
 import { createVersionCheck, fetchBuildVersion } from "./version-check.ts";
 
 export const VERSION_BANNER_TEXT = "Flarepunk was updated. Reload to get the latest version.";
@@ -20,5 +20,5 @@ export function VersionBanner() {
   }, []);
 
   if (!stale) return null;
-  return <Banner description={VERSION_BANNER_TEXT} action={<Banner.Action onClick={() => window.location.reload()}>Reload</Banner.Action>} />;
+  return <ShellBanner description={VERSION_BANNER_TEXT} action={{ label: "Reload", onClick: () => window.location.reload() }} />;
 }

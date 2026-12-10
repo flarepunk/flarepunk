@@ -50,10 +50,17 @@ export async function previewScreenshot(
     return jpeg(bytes);
   }
 
-  const href = await resolveHref();
-  if (!href) return noScreenshot();
-  const captured = await captureOnce(env, key, href);
-  return captured ? jpeg(captured) : noScreenshot();
+  // A miss must never be a 500: the dashboard draws a 404 as its skeleton and tries again on the next load. KV writes
+  // (the lease, the infra cache behind resolveHref) can fail under the per-key write limit or the daily quota.
+  try {
+    const href = await resolveHref();
+    if (!href) return noScreenshot();
+    const captured = await captureOnce(env, key, href);
+    return captured ? jpeg(captured) : noScreenshot();
+  } catch (error) {
+    console.error("preview_screenshot_failed", error instanceof Error ? error.message : "unknown");
+    return noScreenshot();
+  }
 }
 
 async function refreshShot(env: Env, key: string, resolveHref: () => Promise<string | null>): Promise<void> {
@@ -98,7 +105,10 @@ async function capture(env: Env, key: string, href: string): Promise<ArrayBuffer
     }
     const bytes = await shot.arrayBuffer();
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE) return null;
-    await store(env, key, bytes, href);
+    // The frame is served even when caching it fails; the next request captures again.
+    await store(env, key, bytes, href).catch((error) => {
+      console.error("preview_screenshot_store_failed", error instanceof Error ? error.message : "unknown");
+    });
     return bytes;
   } catch {
     return null;
@@ -120,8 +130,12 @@ async function store(env: Env, key: string, bytes: ArrayBuffer, href: string): P
 /** Best-effort cross-isolate lease: a second isolate that sees the lock skips the capture instead of doubling it. */
 async function acquireLock(env: Env, key: string): Promise<boolean> {
   const lease = lockKey(key);
-  if (await env.CACHE.get(lease)) return false;
-  await env.CACHE.put(lease, "1", { expirationTtl: LOCK_TTL_SECONDS });
+  try {
+    if (await env.CACHE.get(lease)) return false;
+    await env.CACHE.put(lease, "1", { expirationTtl: LOCK_TTL_SECONDS });
+  } catch {
+    // KV write limits (1/s per key, the daily quota) make the lease best effort; proceed without it.
+  }
   return true;
 }
 

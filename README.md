@@ -36,7 +36,7 @@ agents, relay (opt-in) ─────► mcp.flarepunk.com/<sub>/mcp ───�
 
 | Component | Path | What it is | What it stores |
 |---|---|---|---|
-| Dashboard | `apps/dashboard` | Static React + Vite UI. Calls the user's Runtime directly. Dev server on `:5173`. | Nothing per user. The backend URL in `localStorage`; the session bearer in memory. |
+| Dashboard | `apps/dashboard` | Static React + Vite UI. Calls the user's Runtime directly. Dev server on `:5173`. | Nothing per user. The backend URL in `localStorage`; the session bearer in memory; a non-extractable device key in IndexedDB so a reload does not need Cloudflare again. |
 | Cloud | `apps/cloud` | The stateless provisioner (`/provision/v1/*`), two operator endpoints, feedback, and the opt-in MCP relay. Dev on `:8788`. | `feedback`, `entitlements`, `templates`. One D1 database, nothing else. |
 | Runtime | `apps/runtime` | The user's backend: the dashboard's API (`/connect/*`), the CLI's `/v1` operations, `/mcp`, the OAuth refresh, migrations, retention and self-update. Dev on `:8787`. | The user's Projects, activity and Cloudflare grant, in the user's own D1 and KV. |
 | MCP | `apps/mcp` | The front door agents talk to: forwards `/mcp` and the OAuth paths to the Runtime over a service binding. Dev on `:8789`. | Nothing. No storage binding and no token of its own. |
@@ -123,7 +123,7 @@ The full account — every table, every key, what passes through and for how lon
 - **The only user data Flarepunk keeps is feedback you send**: the message, the context you attach and the email you type so we can reply.
 - **The grant passes through once.** On first connect the stateless provisioner sees your Cloudflare token, holds it in memory for seconds and writes nothing. Between the interactive steps the browser holds a sealed continuation that expires in ten minutes; the seal key is Flarepunk's, so the browser cannot read inside it.
 - **Agents reach your backend through a Worker in your account.** `flarepunk-mcp` forwards agent requests to your Runtime and keeps nothing; the dashboard shows its URL with a copy button. The opt-in relay `mcp.flarepunk.com/<account>/mcp` passes those requests through Flarepunk in memory, which is why the workers.dev URL comes first and the relay is labelled.
-- **No cookies and no token in the browser.** The dashboard authenticates to your Runtime with a short-lived bearer kept in memory, so closing the tab ends it. `scripts/boundary-rules.mjs` allows exactly three `sessionStorage` keys and one `localStorage` key, none of them a credential.
+- **No cookies and no token in the browser.** The dashboard authenticates to your Runtime with a short-lived bearer kept in memory. `scripts/boundary-rules.mjs` allows exactly three `sessionStorage` keys and one `localStorage` key, none of them a credential. Remembering the device adds one non-extractable ECDSA key in IndexedDB (`apps/dashboard/src/device-key.ts`); only its public half reaches your Runtime, so a reload gets a fresh bearer without a Cloudflare round trip, and logout revokes it.
 - **Your Runtime owns your grant.** A public OAuth client has no secret, so refresh happens inside your account. The refresh token rotates on every use; one caller refreshes at a time; `invalid_grant` asks you to reconnect instead of retrying with a stale token.
 - **Sealed at rest.** Project names, Worker names, resource labels, preview names and URLs, repo details, activity summaries and the grant are AES-GCM under a `FIELD_KEY` the Runtime generated for itself inside `/install`. Flarepunk never sees that key.
 - **Signed updates.** Your Runtime updates itself from a manifest signed with the `prod-2026-12` Ed25519 key, whose private half exists only as a CI secret and in the operator's offline backup. A compromised release host cannot push code into your account without it.
@@ -162,6 +162,7 @@ The boundary lint also rejects real email addresses and `*.workers.dev` account 
 ## Further docs
 
 - [docs/install.md](docs/install.md): the runtime, auth, the contract and updates
+- [docs/first-connect.md](docs/first-connect.md): every resource first connect creates, every scope with the code that needs it, and how to remove it
 - [docs/privacy.md](docs/privacy.md): the privacy boundary in full
 - [docs/cloudflare-connect.md](docs/cloudflare-connect.md): the public OAuth client, first connect, scopes, the overview and previews
 - [docs/self-hosting.md](docs/self-hosting.md): hosting the front door and a Runtime

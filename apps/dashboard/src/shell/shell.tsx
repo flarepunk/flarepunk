@@ -21,6 +21,7 @@ export function Shell({
   projectSwitching = false,
   members,
   userName,
+  accountId,
   services,
   orgs,
   onOrg,
@@ -42,6 +43,8 @@ export function Shell({
   projectSwitching?: boolean;
   members: { subject: string; role: string }[];
   userName?: string;
+  /** The signed-in Cloudflare account's id, shown short in the menu's detail line. */
+  accountId?: string;
   services: JumpItem[];
   orgs: OrgSummary[];
   /** Absent when the installation has no orgs to switch between. */
@@ -132,7 +135,7 @@ export function Shell({
               }}
             />
             <UserMenu
-              account={accountFrom(members, userName)}
+              account={accountFrom(members, userName, accountId)}
               repoUrl={repoUrl}
               open={menu === "account"}
               onOpenChange={toggle("account")}

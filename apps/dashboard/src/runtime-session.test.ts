@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { useDeviceStore, type DeviceRecord } from "./device-key.ts";
 import {
   authorizeUrl,
   base64Url,
@@ -192,4 +193,60 @@ test("a rejected renewal clears the bearer and asks for a new sign-in", async ()
 test("there is no bearer to renew before a sign-in", async () => {
   setRuntimeSession(null);
   await assert.rejects(() => runtimeBearer(BACKEND), /reconnect_required/);
+});
+
+/** The in-memory stand-in for IndexedDB (device-key.ts): Node has no store of its own. */
+function deviceStore() {
+  const records = new Map<string, DeviceRecord>();
+  return {
+    records,
+    get: async (runtimeUrl: string) => records.get(runtimeUrl) ?? null,
+    put: async (record: DeviceRecord) => void records.set(record.runtimeUrl, record),
+    remove: async (runtimeUrl: string) => void records.delete(runtimeUrl),
+  };
+}
+
+test("a tab with no session restores one from the remembered device", async () => {
+  const store = deviceStore();
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+    "sign",
+    "verify",
+  ])) as CryptoKeyPair;
+  await store.put({ runtimeUrl: BACKEND, deviceId: "device-1", privateKey: pair.privateKey });
+  useDeviceStore(store);
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === `${BACKEND}/auth/device/challenge`) return Response.json({ challenge: "challenge-1" });
+    return Response.json({ token: "restored", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), subject: "cf:1" });
+  }) as typeof fetch;
+  setRuntimeSession(null);
+  try {
+    // A reload: no bearer in memory, so the device signs a challenge. Parallel callers share the one renewal, and with
+    // it the one challenge.
+    const [first, second] = await Promise.all([runtimeBearer(BACKEND), runtimeBearer(BACKEND)]);
+    assert.equal(first, "restored");
+    assert.equal(second, "restored");
+    assert.deepEqual(calls, [`${BACKEND}/auth/device/challenge`, `${BACKEND}/auth/device/session`]);
+    assert.equal(runtimeSession()?.token, "restored");
+    assert.equal(runtimeSession()?.subject, "cf:1");
+
+    // The bearer is in memory now: no further round trip until it is close to expiring.
+    assert.equal(await runtimeBearer(BACKEND), "restored");
+    assert.equal(calls.length, 2);
+  } finally {
+    useDeviceStore(null);
+  }
+});
+
+test("a tab with no session and no remembered device asks for a sign-in", async () => {
+  useDeviceStore(deviceStore());
+  setRuntimeSession(null);
+  try {
+    await assert.rejects(() => runtimeBearer(BACKEND), /reconnect_required/);
+    assert.equal(runtimeSession(), null);
+  } finally {
+    useDeviceStore(null);
+  }
 });

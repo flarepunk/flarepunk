@@ -1,6 +1,7 @@
 import { allows, CONTRACT_HEADER, CONTRACT_VERSION, matchOperation } from "@flarepunk/core";
 import { authenticate, bootstrap } from "./auth.ts";
 import { connectRoute } from "./connect/router.ts";
+import { deviceRoute } from "./device.ts";
 import type { Env } from "./env.ts";
 import { cloudflareAccessToken } from "./grant.ts";
 import { dispatch } from "./handlers.ts";
@@ -54,6 +55,12 @@ export default {
       if (url.pathname === "/install" && request.method === "POST") return install(request, env, origin);
       if (url.pathname === "/auth/exchange" && request.method === "POST") return exchange(request, env, origin);
       if (url.pathname === "/auth/renew" && request.method === "POST") return renew(request, env, origin);
+      // Remember this device (device.ts): register and revoke authenticate with a bearer, while challenge and session
+      // are authenticated by the device key pair itself, so a reload gets a fresh bearer with no Cloudflare round trip.
+      if (url.pathname === "/auth/device/register") return await deviceRoute(request, env, origin, url.pathname);
+      if (url.pathname === "/auth/device/challenge") return await deviceRoute(request, env, origin, url.pathname);
+      if (url.pathname === "/auth/device/session") return await deviceRoute(request, env, origin, url.pathname);
+      if (url.pathname === "/auth/device/revoke") return await deviceRoute(request, env, origin, url.pathname);
       if (url.pathname === "/bootstrap" && request.method === "POST") return bootstrap(request, env);
       if (url.pathname === "/mcp") return await handleMcp(request, env, origin, frontDoor);
       return await handleOperation(request, env, origin, url.pathname);
@@ -98,12 +105,12 @@ export default {
 
 /**
  * A runtime whose migrations failed, or whose database is ahead of its code, keeps answering reads and refuses writes.
- * Both prefixes are the ones that change the user's data; nothing else is blocked. `/mcp` is refused per tool call
- * instead (see `readMcpCall`), because one POST covers reads and writes alike.
+ * These three prefixes are the ones that change the user's data; nothing else is blocked. `/mcp` is refused per tool
+ * call instead (see `readMcpCall`), because one POST covers reads and writes alike.
  */
 function refusesWrites(method: string, pathname: string): boolean {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  return pathname.startsWith("/connect/") || pathname.startsWith("/v1/");
+  return pathname.startsWith("/connect/") || pathname.startsWith("/v1/") || pathname.startsWith("/auth/device/");
 }
 
 /** `POST /update`: install the newest verified release. Owner only, rate limited, and never a partial update. */

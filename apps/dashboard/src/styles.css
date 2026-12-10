@@ -1221,6 +1221,14 @@ a.fp-start-secondary:hover {
   color: var(--hyper-muted);
 }
 
+.fp-start-step-icon.is-error {
+  color: var(--hyper-danger);
+}
+
+.fp-start-step.is-error .fp-start-step-title {
+  color: var(--hyper-danger);
+}
+
 .fp-start-step-title {
   white-space: nowrap;
   font-size: 13px;
@@ -1283,6 +1291,136 @@ a.fp-start-secondary:hover {
   width: min(360px, 100%);
 }
 
+/* The first-connect doc link under the secondary row, in the terms line's voice. */
+.fp-start-first-connect {
+  text-align: center;
+}
+
+.fp-start-first-connect a {
+  color: var(--hyper-soft);
+  text-underline-offset: 2px;
+}
+
+.fp-start-first-connect a:hover {
+  color: var(--hyper-primary);
+}
+
+/* /callback's own steps (account choice, adoption, conflict) in the splash's voice: plain rows and buttons. */
+.fp-start-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fp-start-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  background: var(--hyper-tint);
+  color: var(--hyper-soft);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--hyper-ring);
+}
+
+.fp-start-choice:hover,
+.fp-start-choice.is-selected {
+  box-shadow: inset 0 0 0 1px var(--hyper-primary);
+}
+
+.fp-start-choice input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.fp-start-choice-dot {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--hyper-ring);
+}
+
+.fp-start-choice input:checked + .fp-start-choice-dot {
+  background: var(--hyper-primary);
+  box-shadow: none;
+}
+
+.fp-start-choice-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fp-start-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.fp-start-list-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fp-start-list-item svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--hyper-success);
+}
+
+.fp-start-list-item svg.is-warning {
+  color: var(--hyper-warning);
+}
+
+.fp-start-list-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--hyper-ink);
+}
+
+.fp-start-list-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--hyper-subtle);
+}
+
+.fp-start-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: min(360px, 100%);
+}
+
+.fp-start-buttons .fp-start-primary {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.fp-start-buttons .fp-start-cancel {
+  flex: 0 0 auto;
+}
+
 .fp-start-cancel,
 .fp-start-retry {
   height: 36px;
@@ -1292,20 +1430,6 @@ a.fp-start-secondary:hover {
   font-size: 13px;
   font-weight: 500;
   box-shadow: inset 0 0 0 1px var(--hyper-ring);
-}
-
-.fp-start-reopen {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 4px;
-  border: 0;
-  background: none;
-  color: var(--hyper-subtle);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
 }
 
 .fp-new-project {
@@ -1991,8 +2115,7 @@ a.fp-start-secondary:hover {
   opacity: 0.45;
 }
 
-.fp-start-cancel svg,
-.fp-start-reopen svg {
+.fp-start-cancel svg {
   width: 14px;
   height: 14px;
 }

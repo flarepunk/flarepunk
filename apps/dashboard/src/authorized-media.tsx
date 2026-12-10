@@ -7,11 +7,11 @@ import { createMediaSlot, IDLE_MEDIA, type MediaRequest, type MediaSlot, type Me
  */
 export function useAuthorizedObjectUrl(
   media: MediaRequest | null,
-  { timeoutMs = 0 }: { timeoutMs?: number } = {},
+  { timeoutMs = 0, remember = false }: { timeoutMs?: number; remember?: boolean } = {},
 ): MediaState {
   const [state, setState] = useState<MediaState>(IDLE_MEDIA);
   const slot = useRef<MediaSlot | null>(null);
-  if (!slot.current) slot.current = createMediaSlot(setState, timeoutMs);
+  if (!slot.current) slot.current = createMediaSlot(setState, timeoutMs, undefined, remember);
   const latest = useRef<MediaRequest | null>(media);
   latest.current = media;
   // Keyed by the connect path: callers rebuild the request object on every render.

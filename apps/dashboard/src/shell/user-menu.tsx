@@ -1,8 +1,11 @@
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { Text } from "@cloudflare/kumo/components/text";
 import { Avatar } from "@cloudflare/kumo/primitives/avatar";
-import { BuildingsIcon, CodeIcon, HeadsetIcon, SignOutIcon } from "@phosphor-icons/react";
+import { BuildingsIcon, CodeIcon, HeadsetIcon, LinkIcon, SignOutIcon } from "@phosphor-icons/react";
 import { LICENSE_ID, SOURCE_URL, sourceUrl } from "../attribution.ts";
+import { shortAccountId } from "../connect-api.ts";
+import { runtimeOrigin } from "../service-apis/transport.ts";
 
 export type Account = { name: string; detail: string };
 
@@ -13,11 +16,18 @@ export function avatarInitial(value: string): string {
   return match?.[0]?.toUpperCase() ?? "A";
 }
 
-export function accountFrom(members: { subject: string; role: string }[], userName?: string): Account {
+/**
+ * The account the menu shows. No members means one signed-in Cloudflare account: its name (or a neutral label) and its
+ * short id. One or more members is an installation with its own people, so the member list stays what the detail says.
+ */
+export function accountFrom(
+  members: { subject: string; role: string }[],
+  userName?: string,
+  accountId?: string,
+): Account {
   const name = userName?.trim();
-  if (members.length !== 1) {
-    return { name: name || "Account", detail: members.length > 1 ? `${members.length} members` : "" };
-  }
+  if (members.length === 0) return { name: name || "Cloudflare account", detail: shortAccountId(accountId) };
+  if (members.length > 1) return { name: name || "Account", detail: `${members.length} members` };
   const member = members[0];
   if (!member || member.subject === "local") return { name: name || "Local", detail: member?.role ?? "" };
   return { name: name || member.subject, detail: member.role };
@@ -40,6 +50,20 @@ export function UserMenu({
   onSupport: () => void;
   onLogout: () => void;
 }) {
+  const toasts = useKumoToastManager();
+  // The user's own backend. Empty before one is known, and then there is no URL to copy.
+  const workerUrl = runtimeOrigin();
+
+  async function copyWorkerUrl(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(workerUrl);
+      toasts.add({ title: "Worker URL copied", description: workerUrl, timeout: 3000 });
+    } catch {
+      // No clipboard (insecure context, denied permission): show the URL so it can be copied by hand.
+      toasts.add({ title: "Could not copy", description: workerUrl, timeout: 3000 });
+    }
+  }
+
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger
@@ -72,6 +96,16 @@ export function UserMenu({
           Organization
         </DropdownMenu.Item>
         */}
+        {workerUrl ? (
+          <DropdownMenu.Item
+            icon={LinkIcon}
+            onClick={() => {
+              void copyWorkerUrl();
+            }}
+          >
+            Copy worker URL
+          </DropdownMenu.Item>
+        ) : null}
         <DropdownMenu.Item icon={HeadsetIcon} onClick={onSupport}>
           Contact Support
         </DropdownMenu.Item>

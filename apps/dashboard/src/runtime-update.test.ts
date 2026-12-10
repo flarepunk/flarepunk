@@ -40,9 +40,9 @@ test("waits for /health to report the new version, then stashes and reloads", as
   const t = harness({
     before: "0.1.0",
     health: [
-      { version: "0.1.0", schema: 1 },
-      { version: "0.1.0", schema: 1 },
-      { version: "0.2.0", schema: 1 },
+      { version: "0.1.0", schema: 2 },
+      { version: "0.1.0", schema: 2 },
+      { version: "0.2.0", schema: 2 },
     ],
   });
 
@@ -53,7 +53,7 @@ test("waits for /health to report the new version, then stashes and reloads", as
 });
 
 test("gives up after 60 seconds and reloads nothing", async () => {
-  const t = harness({ before: "0.1.0", health: [{ version: "0.1.0", schema: 1 }] });
+  const t = harness({ before: "0.1.0", health: [{ version: "0.1.0", schema: 2 }] });
 
   assert.deepEqual(await updateAndReload(t.deps), { status: "failed", code: "update_timeout" });
   assert.equal(t.sleeps.length * UPDATE_POLL_INTERVAL_MS >= UPDATE_POLL_TIMEOUT_MS, true);

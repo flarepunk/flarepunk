@@ -86,6 +86,8 @@ test("applies every pending migration once and records the ledger", async () => 
     "access_tokens",
     "refresh_tokens",
     "rate_limits",
+    // 0002: the remembered-device public keys (apps/runtime/src/device.ts).
+    "device_keys",
   ]) {
     assert.ok(tables.includes(table), `${table} exists`);
   }

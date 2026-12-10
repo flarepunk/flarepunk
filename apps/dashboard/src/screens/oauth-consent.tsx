@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { approveConsent, consentBackend, denyUrl, readConsentRequest, redirectHost, type ConsentRequest } from "../oauth-consent.ts";
 import { readRuntimeUrl, rememberReturnTo, runtimeSession, normalizeRuntimeUrl } from "../runtime-session.ts";
 import { useNavigate } from "../shell/link.tsx";
-import { connectErrorMessage } from "./connect.tsx";
+import { connectErrorMessage } from "./connect-errors.ts";
 import { ErrorText } from "./page.tsx";
 
 /**

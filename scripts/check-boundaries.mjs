@@ -7,8 +7,10 @@ import {
   cloudStatelessDbNeedle,
   cloudStatelessPaths,
   cloudTableProblems,
+  dashboardIndexedDb,
   dashboardLocalStorage,
   dashboardSessionStorage,
+  isExempt,
   projectTableInsert,
   runtimeCfApiTokenExempt,
   runtimeSealExempt,
@@ -18,13 +20,14 @@ import {
 } from "./boundary-rules.mjs";
 
 // A needle is a string, or { needle, exemptPaths } to skip paths containing any of those prefixes.
-// The dashboard may keep the first-run flag and an in-flight PKCE sign-in in sessionStorage, and its backend URL in
-// localStorage (rules in boundary-rules.mjs, with the reason). Any other key or storage API fails.
+// The dashboard may keep the first-run flag and an in-flight PKCE sign-in in sessionStorage, its backend URL in
+// localStorage, and the "remember this device" key pair in IndexedDB (rules in boundary-rules.mjs, with the reason).
+// Any other key or storage API fails, and only device-key.ts may name IndexedDB.
 // The runtime holds the grant: no browser storage, and `CF_API_TOKEN` only in the self-hosted modules.
 // `BOOTSTRAP_TOKEN` on the cloud Worker is covered by cloudForbiddenNeedles below.
 const runtimeCfApiToken = { needle: "CF_API_TOKEN", exemptPaths: runtimeCfApiTokenExempt };
 const roots = [
-  ["apps/dashboard", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", dashboardLocalStorage, dashboardSessionStorage]],
+  ["apps/dashboard", ["CF_API_TOKEN", "BOOTSTRAP_TOKEN", dashboardLocalStorage, dashboardSessionStorage, dashboardIndexedDb]],
   ["apps/cloud", ["CF_API_TOKEN"]],
   ["apps/runtime", [runtimeCfApiToken, "localStorage", "sessionStorage"]],
   // The MCP Worker is a front door: no token of its own, no storage, no browser storage in its source.
@@ -52,9 +55,9 @@ for (const [dir, needles] of roots) {
         if (entry.pattern.test(text)) failures.push(`${path} contains ${entry.label}`);
         continue;
       }
-      const { needle, exemptPaths = [] } = typeof entry === "string" ? { needle: entry } : entry;
-      if (exemptPaths.some((prefix) => path.startsWith(prefix) || path.includes(`/${prefix}`))) continue;
-      if (text.includes(needle)) failures.push(`${path} contains ${needle}`);
+      const { needle, exemptPaths = [], label = needle } = typeof entry === "string" ? { needle: entry } : entry;
+      if (isExempt(path, { exemptPaths })) continue;
+      if (text.includes(needle)) failures.push(`${path} contains ${label}`);
     }
   }
 }

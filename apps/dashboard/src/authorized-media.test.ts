@@ -10,6 +10,7 @@ import {
   type MediaState,
 } from "./authorized-media.ts";
 import { setRuntimeSession } from "./runtime-session.ts";
+import { forgetScreenshots, rememberedCount, rememberedScreenshot } from "./screenshot-memory.ts";
 
 const BACKEND = "https://flarepunk-runtime.example.workers.dev";
 const LIVE_BEARER = () => new Date(Date.now() + 3_600_000).toISOString();
@@ -88,6 +89,9 @@ function fakeDocument(): { clicks: string[]; filenames: string[] } {
 test("a preview, an icon and an R2 object each carry their runtime connect path", () => {
   assert.deepEqual(previewMedia("feature-login"), { path: "/connect/preview?preview=feature-login" });
   assert.deepEqual(previewMedia(""), { path: "/connect/preview" });
+  assert.deepEqual(previewMedia("", "shop"), { path: "/connect/preview?script=shop" });
+  assert.deepEqual(previewMedia("feature-login", "shop web"), { path: "/connect/preview?script=shop+web&preview=feature-login" });
+  assert.notEqual(previewMedia("", "a").path, previewMedia("", "b").path, "switching projects changes the path, so the frame reloads");
   assert.deepEqual(iconMedia("acme web"), { path: "/connect/icon?script=acme%20web" });
   assert.equal(iconMedia(""), undefined);
   assert.deepEqual(r2ObjectMedia("assets", "img/logo.png", true, "eu"), {
@@ -177,6 +181,64 @@ test("a load that a newer one superseded never becomes the current URL", async (
 
   assert.deepEqual(revoked, ["blob:media/0"], "the late blob URL is released as soon as it arrives");
   assert.equal(states.at(-1)?.url, "", "and it never becomes the URL on screen");
+});
+
+test("a 409 worker_changed retries until the runtime's selection catches up", async () => {
+  harness();
+  blobUrls();
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return calls < 3 ? Response.json({ error: "worker_changed" }, { status: 409 }) : image();
+  }) as typeof fetch;
+  const states: MediaState[] = [];
+  const slot = createMediaSlot((state) => states.push(state), 0, 1);
+
+  slot.load(previewMedia("", "shop"));
+  await waitFor(() => states.at(-1)?.url === "blob:media/0");
+  assert.equal(calls, 3);
+  assert.equal(states.some((state) => state.status === 409), false, "the 409 is never drawn");
+  slot.dispose();
+});
+
+test("a remembering slot keeps the last frame per path past dispose, and replaces it on reload", async () => {
+  harness();
+  forgetScreenshots();
+  const { revoked } = blobUrls();
+  recordFetch(image);
+  const states: MediaState[] = [];
+  const media = previewMedia("", "shop");
+  const first = createMediaSlot((state) => states.push(state), 0, 1, true);
+
+  first.load(media);
+  await waitFor(() => states.at(-1)?.url === "blob:media/0");
+  first.dispose();
+  assert.deepEqual(revoked, [], "the frame outlives the hero that loaded it");
+  assert.equal(rememberedScreenshot(media.path), "blob:media/0", "and is there to draw on the next visit");
+
+  const second = createMediaSlot((state) => states.push(state), 0, 1, true);
+  second.load(media);
+  await waitFor(() => states.at(-1)?.url === "blob:media/1");
+  assert.equal(rememberedScreenshot(media.path), "blob:media/1", "the fresh copy replaces it");
+  assert.deepEqual(revoked, ["blob:media/0"], "and the old one is given back");
+  second.dispose();
+
+  setRuntimeSession(null);
+  assert.equal(rememberedCount(), 0, "signing out forgets every frame");
+  assert.deepEqual(revoked, ["blob:media/0", "blob:media/1"]);
+});
+
+test("a failed load is not remembered", async () => {
+  harness();
+  forgetScreenshots();
+  blobUrls();
+  recordFetch(() => Response.json({ error: "no_screenshot" }, { status: 404 }));
+  const states: MediaState[] = [];
+  const slot = createMediaSlot((state) => states.push(state), 0, 1, true);
+  slot.load(previewMedia("", "empty"));
+  await waitFor(() => states.at(-1)?.status === 404);
+  assert.equal(rememberedScreenshot(previewMedia("", "empty").path), "");
+  slot.dispose();
 });
 
 test("downloads fetch a blob and click a temporary download link", async () => {

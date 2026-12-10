@@ -204,11 +204,15 @@ export function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  // The runtime answered 401 reconnect_required (transport.ts): sign in again on /connect.
+  // The runtime answered 401 reconnect_required (transport.ts): the grant is gone, so the splash is the signed-out
+  // state, with the copy that says access expired.
   const goRef = useRef(go);
   goRef.current = go;
   useEffect(() => {
-    const onReconnect = () => goRef.current("/connect");
+    const onReconnect = () => {
+      setConnection({ status: "reconnect_required" });
+      goRef.current("/");
+    };
     window.addEventListener(RECONNECT_EVENT, onReconnect);
     return () => window.removeEventListener(RECONNECT_EVENT, onReconnect);
   }, []);
@@ -461,13 +465,11 @@ export function App() {
   const project = restoring ? null : shownProjects.find((item) => item.id === shownId) ?? shownProjects[0] ?? null;
   const connectProject = projects.find((item) => item.id === projectId);
   const connectMode: ConnectMode =
-    connection?.status !== "connected"
-      ? "grant"
-      : projects.length === 0
-        ? "bootstrap"
-        : connectProject && workerFor(connectProject, memory.workers) === null
-          ? "assign"
-          : "rebind";
+    projects.length === 0
+      ? "bootstrap"
+      : connectProject && workerFor(connectProject, memory.workers) === null
+        ? "assign"
+        : "rebind";
 
   function upsertProject(option: ProjectOption) {
     setProjects((current) => {
@@ -652,6 +654,10 @@ export function App() {
     setLiveNotice("");
   }
 
+  /**
+   * Signs out for real: `connectDisconnect` revokes and forgets the remembered device and drops the in-memory bearer, so
+   * a reload after this shows the splash instead of silently restoring the session.
+   */
   async function logout() {
     if (!config) return;
     await connectDisconnect();
@@ -728,12 +734,10 @@ export function App() {
     if (path === "/agent") go("/ai");
   }, [path]);
 
-  // Signed out, /connect is the whole app: it signs in, and provisions a runtime on first connect. Every other path
-  // shows the splash with its Connect button. Signed in, the shell owns every screen, and the splash only comes back
-  // while a launch or a project restore is in flight.
+  // Signed out, the splash is the whole app on every path: it starts the sign-in, and /callback finishes it. Signed in,
+  // the shell owns every screen, and the splash only comes back while a first connect or a project restore is in flight.
   const needsSignIn = connection?.status !== "connected";
-  const showStart =
-    Boolean(config) && connectionResolved && (needsSignIn ? path !== "/connect" : firstRun || launching || pendingHome);
+  const showStart = Boolean(config) && connectionResolved && (needsSignIn || firstRun || launching || pendingHome);
 
   function holdFirstRun(next: boolean) {
     setFirstRun(next);
@@ -764,8 +768,8 @@ export function App() {
             config={config}
             onDone={(href) => {
               // The sign-in just stored the backend URL and the bearer, so the connection the app booted with is stale.
-              void refreshStatus();
-              go(href ?? "/");
+              // Read it before leaving /callback, so the splash is already waiting on the project list.
+              void refreshStatus().finally(() => go(href ?? "/"));
             }}
           />
         ) : (
@@ -777,28 +781,15 @@ export function App() {
         <OAuthDone />
       ) : !config || !connectionResolved ? (
         <div className="fp-start" />
-      ) : needsSignIn && path === "/connect" ? (
-        // Sign-in and first connect: no shell, because there is no Project or Worker to show yet.
-        <div className="mx-auto flex min-h-svh w-full max-w-[560px] flex-col justify-center px-4 py-10">
-          <Connect
-            projectName=""
-            mode="grant"
-            ensureProject={ensureProject}
-            onWorkerCleared={onWorkerCleared}
-            onSelected={onWorkerSelected}
-          />
-        </div>
       ) : showStart ? (
         <Start
-          docsUrl={config.docsUrl}
-          repoUrl={config.repoUrl}
+          config={config}
           status={connection}
           hold={firstRun}
           launching={launching}
           resuming={pendingHome}
           ensureProject={ensureProject}
           onHold={holdFirstRun}
-          onGranted={() => {}}
           onLogout={() => {
             void logout();
           }}
@@ -838,6 +829,7 @@ export function App() {
         projectSwitching={switching !== null || mapLoading}
         members={[]}
         userName={cloudflareName(connection)}
+        accountId={connection?.accountId ?? ""}
         services={jumpItems(mapModel?.workers ?? [], mapModel?.routes ?? [])}
         // One installation is one owner: the runtime serves no orgs, so there is nothing to switch between.
         orgs={[]}

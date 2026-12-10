@@ -32,10 +32,10 @@ The provisioner writes nothing to its own storage. `scripts/check-boundaries.mjs
 
 ## Returning sign-in and refresh
 
-Once the backend exists, the dashboard talks to it directly.
+Once the backend exists, the dashboard talks to it directly. There is one signed-out screen — the splash at `/` — and `/callback` is where Cloudflare returns and every branch of the sign-in is decided (`apps/dashboard/src/screens/start/start.tsx`, `apps/dashboard/src/screens/callback.tsx`).
 
 - The browser keeps the backend URL in `localStorage` (`fp-runtime-url`) and posts the code to the runtime's `POST /auth/exchange`. The runtime does the PKCE exchange, requires the Cloudflare user to be the owner (`cf:<id>`), persists the rotated refresh token *before* using the access token, and returns a bearer that the browser keeps in memory only.
-- A browser with no stored URL goes through first connect again; `/provision/v1/plan` reports the existing installation, and the flow ends by sending the user back through sign-in against the runtime it found. `POST /provision/v1/lookup` answers the same question without a plan (`apps/cloud/src/provisioner/map.ts`), and `/callback` asks it whenever the browser has no stored URL, so an account that already owns a backend goes straight to a sign-in instead of a second setup run (`apps/dashboard/src/provision-flow.ts`).
+- A browser with no stored URL asks `POST /provision/v1/lookup`, which reports whether `flarepunk-runtime` already exists on the account's workers.dev subdomain (`apps/cloud/src/provisioner/map.ts`). If it does, the flow goes straight to a sign-in against that runtime instead of a second setup run (`apps/dashboard/src/provision-flow.ts`); only an account with no installation goes through first connect.
 - `POST /auth/renew` trades a live bearer for a fresh one and revokes the old.
 
 Refresh safety (`apps/runtime/src/grant.ts`):
@@ -43,8 +43,21 @@ Refresh safety (`apps/runtime/src/grant.ts`):
 - Cloudflare rotates the refresh token on every refresh, and reusing an old one after the roughly 30–60 second grace window revokes the whole chain.
 - Exactly one caller refreshes at a time, through a conditional-upsert lease on `settings.grant_refresh_lock`. The others wait and re-read the stored access token.
 - The rotated refresh token is persisted before the new access token is returned or used.
-- `invalid_grant` is final: the runtime sets `reconnect_required`, and the dashboard answers it by clearing the session and routing to `/connect`.
+- `invalid_grant` is final: the runtime sets `reconnect_required`, and the dashboard answers it by clearing the session and returning to the splash, which offers Connect again (`apps/dashboard/src/app.tsx`).
 - The daily cron forces one refresh (`apps/runtime/src/index.ts`), so the grant never idles for more than a day. The idle lifetime itself is still being measured: the test grant is live, and the re-runs happen 24 hours and 7 days after the operator approves it; see [privacy.md](privacy.md#open-items).
+
+### Remember this device
+
+A reload or a new tab does not need Cloudflare. On the first sign-in the dashboard generates an ECDSA P-256 key pair with `extractable: false`, keeps it in IndexedDB (`flarepunk` / `device`, one record per backend origin) beside the device id, and sends only the **public** half to the runtime (`apps/dashboard/src/device-key.ts`, `apps/runtime/src/device.ts`, `packages/core/migrations/runtime/0002_device_keys.sql`).
+
+| Route | Who calls it | What it does |
+|---|---|---|
+| `POST /auth/device/register` | the dashboard, with a runtime bearer | Stores the public key for this browser, replaces the browser's earlier record when the dashboard names it, and returns the new device id |
+| `POST /auth/device/challenge` | a browser with no bearer | Returns a one-minute, single-use challenge (`settings['device_challenge:<id>']`, stored as a hash) |
+| `POST /auth/device/session` | a browser with no bearer | Verifies the signature over `flarepunk-device:<challenge>` and returns a fresh one-hour bearer, sliding the device 30 days out |
+| `POST /auth/device/revoke` | the dashboard, on logout | Deletes the row and ends the bearer that asked |
+
+The private key never leaves the browser and cannot be exported, so there is no long-lived secret in that record and nothing to replay. Signing in again replaces this browser's earlier device record: the dashboard reads the record it holds for this backend, sends its `deviceId` as `replaces` on `POST /auth/device/register`, and the runtime deletes that row and its outstanding challenge once the new key is stored — only when the old row belongs to the same subject. A device session is issued by the same `issueRuntimeToken` as a Cloudflare sign-in, so it can never outlive the grant: a runtime that needs a reconnect refuses it. The daily cron deletes expired devices and their challenges (`apps/runtime/src/retention.ts`), and one subject may remember at most 20 browsers.
 
 To revoke, remove the authorization in the Cloudflare dashboard under Manage OAuth authorizations, or delete the backend's resources in the account. Disconnecting a Worker is not revoking: `/connect/worker/clear` clears the selected Worker only, so another Worker can be picked without signing in again.
 
@@ -84,7 +97,11 @@ Screenshots need Browser Run. Locally the runtime has no `BROWSER` binding unles
 
 ## Scopes
 
-The scope list is `OAUTH_SCOPES` in `apps/cloud/wrangler.json` and `apps/cloud/wrangler.production.example.json`; the dashboard requests the same list from `/config.json`. The provisioner requests none of them itself — it uses whatever the code was issued for — which is why the client and the list have to agree.
+The scope list is `OAUTH_SCOPES` in `apps/cloud/wrangler.json` and `apps/cloud/wrangler.production.example.json`; the dashboard requests the same list from `/config.json`. The two lists are byte-identical — 58 scopes — and the provisioner requests none of them itself: it uses whatever the code was issued for, which is why the client and the list have to agree.
+
+Requesting fewer scopes than the OAuth client allows is fine: the client is the ceiling, and the list here is what we ask for. A grant that was issued under an older, longer list keeps its old scopes until the user reconnects; nothing breaks in the meantime, and the next sign-in narrows it.
+
+**Every scope, with the code that needs it, is in [first-connect.md](first-connect.md#scopes-we-ask-for)** — one row per scope, in the order the consent screen shows them. That table is the canonical one; this section only covers the mechanics of changing the list.
 
 The rule that has cost the most time: **add the scope to the OAuth client first, confirm it on the client, then add it to `OAUTH_SCOPES`, then reconnect.** Adding it to the list first breaks every sign-in with `invalid_scope` for every user.
 
@@ -94,25 +111,13 @@ To find a scope id, ask the catalog rather than guessing:
 2. Add the id to the client's scope list: `PATCH /accounts/{account_id}/oauth_clients/{client_id}` with a token holding the OAuth Client Write permission (the dashboard's permission picker calls it "OAuth App Registrations"; an `artifacts.write` token does not grant it). Or use the client's scope picker in the dashboard.
 3. Re-read the client with `GET /accounts/{account_id}/oauth_clients/{client_id}` and confirm every id is there before signing in again. One missing scope fails the same way.
 
-What each write scope is for:
+A 403 from a route asks for a reconnect instead of showing an empty list, so a grant missing a scope still loads the architecture page; the affected cell says unavailable.
 
-| Scope | What needs it |
-|---|---|
-| `workers-scripts.edit` | Creating a hello-world Worker on first launch, the runtime's own auto-update, and Worker config edits. The picker labels it **Workers Edit**. There is no `workers-scripts.write` in the picker; that is an API-token permission name. |
-| `workers-scripts.metadata_read` | Listing Workers and reading their settings. Without it the Worker list and the scan fail. |
-| `d1.write` | Creating and migrating `flarepunk-data`, and D1 cell edits. |
-| `workers-kv-storage.write` | KV value edits and key deletes. |
-| `workers-r2.read` | R2 listing, object view and download. |
-| `analytics.read` | R2 bucket stats, and the usage the free-tier label reads. |
-| `vectorize.read` | Vectorize Explore. |
-| `dns.read`, `zone-settings.read` | The CDN columns. |
-| `dns.write` | DNS record create, update and delete (**DNS Edit**). |
-| `dynamic-redirect.read`, `dynamic-redirect.write` | Canonical host (Single Redirects). |
-| `access-app.read` | Access applications. |
-| `artifacts.read`, `artifacts.write`, `workers-ci.read`, `workers-ci.write` | The Code screen: repo link, builds, branches, preview and README. Confirmed against the catalog, not guessed. |
-| `offline_access` | The refresh token. Cloudflare adds it to a public client automatically; keep it in the list. |
+Three ids are worth spelling out because they look like mistakes and are not:
 
-`workers-scripts.read` is not requested: this client rejects it, and a live read of Worker Previews worked without it. A 403 from a route asks for a reconnect instead of showing an empty list, so a grant missing one of these still loads the architecture page; the affected cell says unavailable.
+- **`workers-scripts.read` is requested.** An earlier version of this page said the client rejected it; the client accepts it and it is in `OAUTH_SCOPES` today. It covers reading a Worker's deployments, previews and schedules, which the overview and Deployments panes do.
+- **`workers-scripts.write`, `workers-scripts.edit` and `workers-scripts.admin` are all requested.** Cloudflare's catalog lists three ids for modifying a Worker, and the docs do not say which one each endpoint checks, so the list carries all three: a grant with only one could fail on an endpoint we have not exercised. The picker labels `workers-scripts.edit` **Workers Edit**; `write` and `admin` are the API-token permission names for the same family.
+- **`offline_access` is the refresh token.** Cloudflare adds it to a public client automatically; keep it in the list.
 
 ## The overview after a grant
 

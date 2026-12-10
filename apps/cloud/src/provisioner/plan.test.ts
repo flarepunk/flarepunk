@@ -168,6 +168,23 @@ test("our runtime schema alongside the internal tables is still adoptable", asyn
   assertEqual(byName("flarepunk-data").reason, "runtime_schema", "reason names the rule");
 });
 
+test("a marker-less cache holding only the keys the runtime writes is adoptable", async () => {
+  // The runtime writes `infra:` (connect/infra-cache.ts), `shot:` and `shotlock:` (connect/screenshot.ts) and `icon:`
+  // (connect/icon.ts); the marker itself is `__flarepunk`. Anything else in the namespace is somebody else's.
+  const { byName } = await inspectWith({
+    kv: [{ id: "kv-ours", title: "flarepunk-cache", marker: null, keys: ["infra:x", "shot:abc", "shotlock:shot:abc", "icon:def"] }],
+  });
+  assertEqual(byName("flarepunk-cache").state, "adoptable", "every key in it is one the runtime writes");
+  assertEqual(byName("flarepunk-cache").reason, "empty_or_cache_keys", "reason names the rule");
+});
+
+test("a marker-less cache holding a key the runtime never writes is a conflict", async () => {
+  const { byName } = await inspectWith({
+    kv: [{ id: "kv-ours", title: "flarepunk-cache", marker: null, keys: ["infra:x", "user-key"] }],
+  });
+  assertEqual(byName("flarepunk-cache").state, "conflict", "one foreign key makes the namespace somebody else's");
+});
+
 test("resources that are not ours are a conflict", async () => {
   const { byName } = await inspectWith({
     d1: [{ id: "d1-someone", name: "flarepunk-data", marker: null, tables: ["notes", "users"] }],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectSendFeedback, connectSettingsBackup, connectWorkerLogsLiveUrl, reconnectCloudflare } from "./connect-api.ts";
+import { cloudflareName, connectSendFeedback, connectSettingsBackup, connectWorkerLogsLiveUrl, reconnectCloudflare } from "./connect-api.ts";
 import { setRuntimeSession } from "./runtime-session.ts";
 
 const CLOUD = "https://cloud.example";
@@ -28,6 +28,11 @@ function harness(): { calls: { url: string; init: RequestInit }[] } {
   }) as typeof fetch;
   (globalThis as unknown as { window: unknown }).window = { dispatchEvent: () => true, location: { assign: () => undefined } };
   return { calls };
+}
+
+/** Lets the config load, the PKCE hash and the redirect settle before the assertions run. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 test("the live log tail buys a ticket and puts only the ticket in the socket URL", async () => {
@@ -68,14 +73,47 @@ test("a failed ticket rejects instead of opening an unauthenticated socket", asy
   await assert.rejects(() => connectWorkerLogsLiveUrl("acme-web"), /unauthorized/);
 });
 
-test("reconnectCloudflare navigates the current tab to the dashboard sign-in", () => {
+test("a reconnect link with no readable config lands on the splash instead of a dead screen", async () => {
   const assigned: string[] = [];
   harness();
+  // /config.json is the one thing loadConfig cannot cache a failure of: the next call reads it again.
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
   (globalThis as unknown as { window: unknown }).window = { dispatchEvent: () => true, location: { assign: (href: string) => assigned.push(href) } };
 
   reconnectCloudflare();
+  await settle();
 
-  assert.deepEqual(assigned, ["/connect"]);
+  assert.deepEqual(assigned, ["/"]);
+});
+
+test("reconnectCloudflare starts the dashboard's own sign-in in this tab", async () => {
+  const assigned: string[] = [];
+  harness();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input) === "/config.json") {
+      return Response.json({
+        oauthClientId: "public-client-1",
+        oauthScopes: "workers-scripts.read d1.write",
+        oauthRedirectUri: "https://dashboard.example/callback",
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+  (globalThis as unknown as { window: unknown }).window = { dispatchEvent: () => true, location: { assign: (href: string) => assigned.push(href) } };
+
+  reconnectCloudflare();
+  await settle();
+
+  assert.equal(assigned.length, 1);
+  const authorize = new URL(assigned[0]!);
+  assert.equal(`${authorize.origin}${authorize.pathname}`, "https://dash.cloudflare.com/oauth2/auth");
+  assert.equal(authorize.searchParams.get("client_id"), "public-client-1");
+  assert.equal(authorize.searchParams.get("redirect_uri"), "https://dashboard.example/callback");
+  assert.equal(authorize.searchParams.get("scope"), "workers-scripts.read d1.write");
+  assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
+  assert.ok(authorize.searchParams.get("state"));
 });
 
 test("the settings backup point reads the runtime's bookmark", async () => {
@@ -139,4 +177,23 @@ test("a rejected message surfaces the operator endpoint's code", async () => {
     () => connectSendFeedback(CLOUD, { kind: "general", message: "hi", email: "person@example.com", context: { page: "/", project: "", viewport: "800x600" } }),
     /rate_limited/,
   );
+});
+
+test("the signed-in menu shows the Cloudflare account name, not the email or a placeholder", () => {
+  assert.equal(cloudflareName({ status: "connected", accountName: "Mark's Account", email: null }), "Mark's Account");
+  // The runtime never returns an email (status() sends email: null), so the name alone has to carry the menu.
+  assert.equal(cloudflareName({ status: "connected", accountName: "Acme", email: null, accountId: "a1b2c3d4e5f6g7h8i9j0" }), "Acme");
+});
+
+test("a personal account name gets the email's own casing back", () => {
+  assert.equal(
+    cloudflareName({ status: "connected", accountName: "Alex@example.com's account", email: "alex@example.com" }),
+    "alex@example.com's account",
+  );
+});
+
+test("with neither a name nor an email the menu name is empty", () => {
+  assert.equal(cloudflareName({ status: "connected", accountName: null, email: null }), "");
+  assert.equal(cloudflareName({ status: "connected" }), "");
+  assert.equal(cloudflareName(null), "");
 });

@@ -1,12 +1,14 @@
+import { loadConfig } from "./config.ts";
 import type { Branch, RepoCandidate, RepoLatestCommit, RepoLink, RepoReadme, RepoSync } from "./screens/code/model.ts";
 import type { Health, Kind, OverviewModel, Route, Worker, WorkerSettings, ZeroTrust, ZoneRules } from "./screens/overview/model.ts";
 import { isFreeTierEligible } from "./screens/overview/free-tier.ts";
 import type { ActivityPage, CloudProject } from "./live/types.ts";
 import { cloudFetch, connectFetch, runtimeFetch, runtimeOrigin } from "./service-apis/transport.ts";
-import { setRuntimeSession } from "./runtime-session.ts";
+import { forgetDevice } from "./device-key.ts";
+import { beginSignIn, readRuntimeUrl, runtimeSession, setRuntimeSession } from "./runtime-session.ts";
 
 export type ConnectStatus = {
-  status: "disconnected" | "connected" | "pending";
+  status: "disconnected" | "connected" | "reconnect_required";
   /** The session's cf_connection_id is set, so `/activity` can serve it. */
   linked?: boolean;
   /** The agent's Cloudflare sign-in needs renewing from Claude or Cursor. Missing means false. */
@@ -24,8 +26,13 @@ export type ConnectStatus = {
 
 export type OrgRef = { id: string; name: string; role: "owner" | "member" };
 
+/**
+ * The signed-in account's display name: the Cloudflare account name with the email's own casing restored, the email
+ * itself when Cloudflare returned no name, or "" when neither is known.
+ */
 export function cloudflareName(connection: ConnectStatus | null | undefined): string {
-  return connection?.email?.trim() || "";
+  const email = connection?.email?.trim() || "";
+  return accountName(connection?.accountName, email) || email;
 }
 
 export function shortAccountId(id: string | null | undefined): string {
@@ -132,11 +139,21 @@ const catalog: Record<string, { kind: Kind; noun: string }> = {
 };
 
 /**
- * Where a "Reconnect Cloudflare" link points the current tab: the dashboard's own sign-in, which runs the PKCE sign-in
- * and lands back here through /callback. It is the only sign-in there is.
+ * The dashboard's own sign-in, from any screen: the public client (PKCE, no secret) sends this tab to Cloudflare and
+ * /callback finishes it. The splash is the only signed-out UI, so this is the same flow its Connect button starts.
+ */
+export async function startCloudflareSignIn(): Promise<void> {
+  const config = await loadConfig();
+  if (!config.oauthClientId) throw new Error("oauth_not_configured");
+  window.location.assign(await beginSignIn(config));
+}
+
+/**
+ * The "Reconnect Cloudflare" links (activity, overview, worker logs, add-service, code). They leave this tab for the
+ * sign-in; when there is no client to sign in with, the splash says so instead of a screen that cannot fix it.
  */
 export function reconnectCloudflare(): void {
-  window.location.assign("/connect");
+  void startCloudflareSignIn().catch(() => window.location.assign("/"));
 }
 
 export async function connectStatus(signal?: AbortSignal): Promise<ConnectStatus> {
@@ -144,7 +161,8 @@ export async function connectStatus(signal?: AbortSignal): Promise<ConnectStatus
   const data = (await response.json().catch(() => ({}))) as ConnectStatus & { error?: string };
   if (!response.ok) throw new Error(data.error || "connection_status_failed");
   return {
-    status: data.status ?? "disconnected",
+    // The runtime's three states pass through as they are; anything else is signed out.
+    status: data.status === "connected" || data.status === "reconnect_required" ? data.status : "disconnected",
     linked: typeof data.linked === "boolean" ? data.linked : undefined,
     agent_reconnect: data.agent_reconnect === true,
     accountId: data.accountId,
@@ -387,11 +405,16 @@ export async function connectClearWorker(): Promise<void> {
 }
 
 /**
- * Logs out. The runtime serves no disconnect route: its bearer is memory-only, so dropping it is the whole logout
- * and the stored runtime URL stays (it is the user's backend, not a session).
+ * Logs out. The runtime serves no disconnect route, so the session ends in the browser: the remembered device is revoked
+ * (the runtime drops the row and the bearer that asked) and forgotten, and the in-memory bearer is dropped. A reload
+ * after this shows the splash. The stored runtime URL stays (it is the user's backend, not a session).
  */
 export async function connectDisconnect(): Promise<void> {
+  const runtimeUrl = readRuntimeUrl();
+  const bearer = runtimeSession()?.token ?? null;
   setRuntimeSession(null);
+  // Never throws: a runtime that cannot be reached still logs out locally, so the next reload cannot restore the device.
+  await forgetDevice(runtimeUrl, bearer);
 }
 
 export type ScannedDatabase = { id: string; name: string; script: string };

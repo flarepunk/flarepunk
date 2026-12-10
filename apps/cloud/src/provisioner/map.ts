@@ -14,8 +14,14 @@ export const CACHE_NAMESPACE = "flarepunk-cache";
 export const MARKER_KEY = "__flarepunk";
 /** The runtime Worker's compatibility date. It must match apps/runtime/wrangler.json for the uploaded script. */
 export const RUNTIME_COMPATIBILITY_DATE = "2026-10-01";
-/** The keys the runtime writes into flarepunk-cache. A namespace holding anything else belongs to someone else. */
-const OUR_KV_KEYS = [MARKER_KEY, "infra:", "preview:", "screenshot:"];
+/**
+ * The keys the runtime writes into flarepunk-cache, and the file that writes each one: `__flarepunk` the installation
+ * marker (`apps/cloud/src/provisioner/apply.ts`, `apps/runtime/src/install.ts`), `infra:` the sealed architecture map per
+ * Worker (`apps/runtime/src/connect/infra-cache.ts`), `shot:` the screenshot bytes and `shotlock:` the capture lease
+ * (`apps/runtime/src/connect/screenshot.ts`), `icon:` the cached favicon (`apps/runtime/src/connect/icon.ts`).
+ * A namespace holding anything else belongs to someone else.
+ */
+const OUR_KV_KEYS = [MARKER_KEY, "infra:", "shot:", "shotlock:", "icon:"];
 /**
  * Cloudflare keeps its own tables in every D1 database: `_cf_KV` from the moment it is created, `sqlite_*` once a table
  * uses AUTOINCREMENT. They are never a user's data, so the catalog query leaves them out and the code below drops them

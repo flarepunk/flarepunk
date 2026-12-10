@@ -10,6 +10,13 @@
 // Everything else stays out of storage: the runtime bearer, OAuth codes and refresh tokens live in memory only, so a
 // stolen or synced browser profile cannot replay them. Any other key, and any other storage API (clear(), key(),
 // length), fails the check — widening this list is a deliberate, reviewed change.
+//
+// Dashboard (apps/dashboard) — IndexedDB:
+//   apps/dashboard/src/device-key.ts is the only module that may name `indexedDB`. It holds "remember this device": one
+//   record per backend origin with a device id and an ECDSA P-256 CryptoKey generated with `extractable: false`, so the
+//   browser will not export it. No bearer and no long-lived secret is in that record; the private key never leaves the
+//   browser and only its public half is registered with the runtime. Any other dashboard module naming IndexedDB fails
+//   the check: a second place to keep a key is a second place to leak one.
 
 export const dashboardSessionStorage = {
   pattern: /sessionStorage\.(?!(getItem|setItem|removeItem)\("(fp-first-run|fp-oauth-pending|fp-form-stash)")/,
@@ -20,6 +27,17 @@ export const dashboardLocalStorage = {
   pattern: /localStorage\.(?!(getItem|setItem|removeItem)\("fp-runtime-url")/,
   label: "localStorage (only the fp-runtime-url key is allowed)",
 };
+
+export const dashboardIndexedDb = {
+  needle: "indexedDB",
+  exemptPaths: ["apps/dashboard/src/device-key.ts"],
+  label: "IndexedDB (only apps/dashboard/src/device-key.ts may use it)",
+};
+
+/** True when `path` is one of a needle rule's exempt paths: the check and the tests agree on the predicate. */
+export function isExempt(path, rule) {
+  return (rule.exemptPaths ?? []).some((prefix) => path.startsWith(prefix) || path.includes(`/${prefix}`));
+}
 
 // Runtime (apps/runtime) — the Worker that holds the user's Cloudflare grant.
 //

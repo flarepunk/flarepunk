@@ -700,6 +700,12 @@ async function previewShot(request: Request, env: Env, ctx?: ExecutionContext): 
   if (raw && !slug) return Response.json({ error: "invalid_input" }, { status: 400 });
   const row = await connectRow(env);
   if (!row?.script_name) return Response.json({ error: "no_screenshot" }, { status: 404 });
+  // `script` only names which Worker the dashboard is showing; the capture still follows the selected Worker. A request
+  // sent before a project switch landed gets a 409 instead of the other project's frame.
+  const script = new URL(request.url).searchParams.get("script");
+  if (script !== null && script !== row.script_name) {
+    return Response.json({ error: "worker_changed" }, { status: 409, headers: { "cache-control": "private, no-store" } });
+  }
   return previewScreenshot(env, row.script_name, slug, () => shotHref(env, row, slug), ctx);
 }
 
@@ -771,7 +777,10 @@ export async function connectionDocument(env: Env, token: string, session: { id:
   const cached = await loadInfraCache(env, scriptName);
   if (cached?.document_json && matchesConnection(cached, connectionId, accountId, scriptName)) return parseInfraDocument(cached);
   const scanned = stripScan(await scanMapFill(token, accountId, scriptName));
-  await writeInfraDocument(env, accountId, scriptName, scanned);
+  // The scan is the answer; caching it is best effort (KV allows one write per key per second).
+  await writeInfraDocument(env, accountId, scriptName, scanned).catch((error) => {
+    console.error("infra_cache_write_failed", error instanceof Error ? error.message : "unknown");
+  });
   return scanned;
 }
 

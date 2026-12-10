@@ -205,3 +205,43 @@ test("/connect/preview requires a bearer", async () => {
   assert.equal(response.status, 401);
   assert.equal(h.browserCalls.length, 0);
 });
+
+test("a script that is not the selected Worker answers 409 worker_changed without a capture", async () => {
+  const h = await harness(() => shot(bytes("never")));
+  await cacheShot(h, bytes("jpeg-shop"), new Date().toISOString());
+  const stale = await request(h, "/connect/preview?script=other");
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { error: "worker_changed" });
+  assert.equal(h.browserCalls.length, 0);
+
+  const current = await request(h, "/connect/preview?script=shop");
+  assert.equal(current.status, 200);
+  assert.equal(text(await current.arrayBuffer()), "jpeg-shop");
+});
+
+test("a KV write that throws on a miss still serves the capture, never a 500", async () => {
+  const h = await harness(() => shot(bytes("jpeg-fresh")));
+  const put = h.env.CACHE.put.bind(h.env.CACHE);
+  (h.env.CACHE as unknown as { put: unknown }).put = async (key: string, ...rest: unknown[]) => {
+    if (key.startsWith("shot")) throw new Error("KV PUT failed: 429 Too Many Requests");
+    return (put as (...args: unknown[]) => Promise<void>)(key, ...rest);
+  };
+  const response = await request(h);
+  assert.equal(response.status, 200);
+  assert.equal(text(await response.arrayBuffer()), "jpeg-fresh");
+});
+
+test("a failure resolving the capture URL answers no_screenshot, not 500", async () => {
+  const h = await harness(() => shot(bytes("never")));
+  // No cached infra document: resolving the URL needs a scan, and the scan's KV write throws.
+  await h.env.CACHE.delete("infra:shop");
+  (h.env.CACHE as unknown as { put: unknown }).put = async () => {
+    throw new Error("KV PUT failed: 429 Too Many Requests");
+  };
+  globalThis.fetch = (async () => {
+    throw new Error("network down");
+  }) as typeof fetch;
+  const response = await request(h);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "no_screenshot" });
+});

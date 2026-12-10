@@ -11,8 +11,8 @@ import {
   type RuntimeHealth,
 } from "./update-state.ts";
 
-/** The runtime this dashboard build expects: REQUIRES.runtime ">=0.1.0", REQUIRES.schema 1. */
-const MATCHING: RuntimeHealth = { version: "0.1.0", schema: 1 };
+/** The runtime this dashboard build expects: REQUIRES.runtime ">=0.1.0", REQUIRES.schema 2. */
+const MATCHING: RuntimeHealth = { version: "0.1.0", schema: 2 };
 
 test("a matching runtime shows nothing and blocks nothing", () => {
   resetUpdateState();
@@ -39,26 +39,26 @@ test("a release that needs a newer dashboard blocks writes and names the release
 
 test("a schema ahead of this build blocks writes", () => {
   resetUpdateState();
-  applyHealth({ ...MATCHING, schema: 2 });
+  applyHealth({ ...MATCHING, schema: 3 });
   assert.deepEqual(updateState().breaking, { version: "0.1.0", reason: "schema_ahead" });
   assert.equal(writesBlocked(), true);
 });
 
 test("a schema behind this build blocks writes", () => {
   resetUpdateState();
-  applyHealth({ ...MATCHING, schema: 0 });
+  applyHealth({ ...MATCHING, schema: 1 });
   assert.deepEqual(updateState().breaking, { version: "0.1.0", reason: "schema_behind" });
 });
 
 test("a runtime older than this page needs blocks writes", () => {
   resetUpdateState();
-  applyHealth({ version: "0.0.9", schema: 1 });
+  applyHealth({ version: "0.0.9", schema: 2 });
   assert.deepEqual(updateState().breaking, { version: "0.0.9", reason: "runtime_older" });
 });
 
 test("an unreadable runtime version is treated as too old", () => {
   resetUpdateState();
-  applyHealth({ version: "dev", schema: 1 });
+  applyHealth({ version: "dev", schema: 2 });
   assert.equal(updateState().breaking?.reason, "runtime_older");
 });
 
@@ -120,7 +120,7 @@ test("a later healthy read clears the warning", () => {
 });
 
 test("classifyHealth is pure and leaves the conflict fields out", () => {
-  const state = classifyHealth({ version: "0.2.0", schema: 1, update: { available: false } });
+  const state = classifyHealth({ version: "0.2.0", schema: 2, update: { available: false } });
   assert.deepEqual(state, { version: "0.2.0", additive: null, breaking: null, updateFailed: null });
 });
 

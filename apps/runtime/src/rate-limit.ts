@@ -12,6 +12,8 @@ export const RATE_LIMITS = {
   install: { limit: 10, windowMs: 60_000 },
   exchange: { limit: 10, windowMs: 60_000 },
   renew: { limit: 10, windowMs: 60_000 },
+  // Remember this device: register, challenge, session and revoke share one budget, per IP and per subject.
+  device: { limit: 10, windowMs: 60_000 },
   register: { limit: 10, windowMs: 60_000 },
   authorize: { limit: 10, windowMs: 60_000 },
   token: { limit: 10, windowMs: 60_000 },

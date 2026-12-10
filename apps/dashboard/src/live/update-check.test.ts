@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { RuntimeHealth } from "../update-state.ts";
 import { createUpdateCheck, UPDATE_CHECK_INTERVAL_MS, UPDATE_FOCUS_THROTTLE_MS } from "./update-check.ts";
 
-const HEALTHY: RuntimeHealth = { version: "0.1.0", schema: 1 };
+const HEALTHY: RuntimeHealth = { version: "0.1.0", schema: 2 };
 
 function setup(responses: (RuntimeHealth | null | Error)[]) {
   let clock = 1_000_000;

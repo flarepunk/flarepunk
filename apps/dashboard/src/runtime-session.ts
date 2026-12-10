@@ -5,7 +5,11 @@
  * Storage (scripts/boundary-rules.mjs): sessionStorage holds only `fp-oauth-pending` (the verifier and state of a
  * sign-in in flight), localStorage holds only `fp-runtime-url` (the user's backend, which is public anyway). The
  * runtime bearer is a module variable: it never reaches storage, a URL or the console, so closing the tab ends it.
+ * Remembering the device is what survives a reload instead: a non-extractable key pair in IndexedDB (device-key.ts),
+ * never a bearer.
  */
+import { deviceSession } from "./device-key.ts";
+import { forgetScreenshots } from "./screenshot-memory.ts";
 
 const AUTHORIZE_URL = "https://dash.cloudflare.com/oauth2/auth";
 /** Renew this long before the bearer expires, so a slow request never races the deadline. */
@@ -205,6 +209,8 @@ export function runtimeSession(): RuntimeSession | null {
 
 export function setRuntimeSession(next: RuntimeSession | null): void {
   session = next;
+  // Signed out: the remembered hero frames belong to that session.
+  if (!next) forgetScreenshots();
 }
 
 /**
@@ -240,11 +246,22 @@ export async function runtimeBearer(runtimeUrl: string, now: number = Date.now()
   return (await renewal).token;
 }
 
+/**
+ * One bearer, from whichever half still holds it. A tab with a session renews it against the runtime; a tab without one
+ * (a reload, a new tab, a reopened browser) signs a challenge with the remembered device instead, so no Cloudflare round
+ * trip is needed. Every caller shares the one in-flight promise, so parallel calls ask for a single challenge.
+ */
 async function renew(runtimeUrl: string): Promise<RuntimeSession> {
-  const current = session;
-  if (!current) throw new Error("reconnect_required");
   const origin = normalizeRuntimeUrl(runtimeUrl);
   if (!origin) throw new Error("runtime_url_invalid");
+  const current = session;
+  if (!current) {
+    // The private key never leaves the browser, so this is silent; null means "sign in again", not "something broke".
+    const restored = await deviceSession(origin);
+    if (!restored) throw new Error("reconnect_required");
+    session = restored;
+    return restored;
+  }
   const response = await fetch(`${origin}/auth/renew`, {
     method: "POST",
     headers: { authorization: `Bearer ${current.token}` },

@@ -1,25 +1,19 @@
 /**
- * The connect progress model: one pure function from a state to the steps the card draws, so the step count is always
+ * The one connect step model: a pure function from a state to the steps the splash draws, so the step count is always
  * `steps.length` and a step is only "done" because the flow says it ran.
  *
- * Steps follow the plan table (docs/plans/user-owned-data.md, "Progress steps"):
- *   Authorize → Choose account → Create storage → Install backend → Prepare database → Connect agents → Workers listed
- * A returning sign-in already has a backend, so 3–6 collapse into "Checking your backend". The dashboard's own sign-in
- * creates nothing — the provisioner and the runtime do that on /callback — so it has no setup steps.
+ * Both sign-in paths show the same first two steps, and differ only in what happens once the account is known:
+ *   first connect: Approve access → Choose account → Provisioning resources → Loading your projects
+ *   returning:     Approve access → Choose account → Checking your backend   → Loading your projects
+ * The provisioner streams its own apply steps (storage, backend, database, agents); they all belong to "Provisioning
+ * resources", which shows the latest detail line the stream sent.
  */
 
-export type Stage =
-  | "authorize"
-  | "account"
-  | "storage"
-  | "backend"
-  | "database"
-  | "agents"
-  | "checking"
-  | "workers";
+export type ApplyStage = "storage" | "backend" | "database" | "agents";
+export type Stage = "authorize" | "account" | "provision" | "checking" | "workers";
 
-/** first-connect: the provisioner builds the backend. returning: the backend exists. grant: the dashboard's sign-in. */
-export type ProgressFlow = "first-connect" | "returning" | "grant";
+/** first-connect: the provisioner builds the backend. returning: the backend already exists. */
+export type ProgressFlow = "first-connect" | "returning";
 
 export type StepState = "done" | "active" | "wait" | "error";
 export type ProgressStep = { title: string; detail: string; state: StepState };
@@ -29,38 +23,33 @@ export type ProgressState = {
   flow: ProgressFlow;
   /** The stage in flight, or the stage that failed when `failed` is set. */
   stage: Stage;
-  /** Replaces the default detail line of a stage that has been reached (account name, release version, counts…). */
-  detail?: Partial<Record<Stage, string>>;
+  /** The provisioner's apply step in flight: it renders on the "Provisioning resources" step. */
+  apply?: ApplyStage;
+  /** Replaces the default detail line of a stage (account name, release version, the streamed step detail…). */
+  detail?: Partial<Record<Stage | ApplyStage, string>>;
   /** The stage that failed: it renders as an error and every later stage waits. */
   failed?: Stage;
 };
 
 const flowStages: Record<ProgressFlow, Stage[]> = {
-  "first-connect": ["authorize", "account", "storage", "backend", "database", "agents", "workers"],
+  "first-connect": ["authorize", "account", "provision", "workers"],
   returning: ["authorize", "account", "checking", "workers"],
-  grant: ["authorize", "account", "workers"],
 };
 
 const titles: Record<Stage, string> = {
-  authorize: "Authorize",
+  authorize: "Approve access",
   account: "Choose account",
-  storage: "Create storage",
-  backend: "Install backend",
-  database: "Prepare database",
-  agents: "Connect agents",
+  provision: "Provisioning resources",
   checking: "Checking your backend",
-  workers: "Workers listed",
+  workers: "Loading your projects",
 };
 
 const details: Record<Stage, string> = {
   authorize: "Approve access in Cloudflare.",
   account: "Reading the accounts you authorized.",
-  storage: "Creating flarepunk-data and flarepunk-cache…",
-  backend: "Deploying flarepunk-runtime.",
-  database: "Applying migrations.",
-  agents: "Deploying flarepunk-mcp.",
+  provision: "Setting up the backend in your account.",
   checking: "Checking the backend you already set up.",
-  workers: "Asking Cloudflare for script names.",
+  workers: "Asking Cloudflare for your projects.",
 };
 
 export function progressFor(state: ProgressState): ConnectProgress {
@@ -71,7 +60,7 @@ export function progressFor(state: ProgressState): ConnectProgress {
   const steps = stages.map((stage, at) => ({
     title: titles[stage],
     // A step that has not been reached shows no detail: it has nothing true to say yet.
-    detail: at > index ? "" : state.detail?.[stage] ?? details[stage],
+    detail: at > index ? "" : detailFor(state, stage),
     state: at < index ? "done" : at === index ? (failed ? "error" : "active") : "wait",
   }));
   return {
@@ -82,9 +71,20 @@ export function progressFor(state: ProgressState): ConnectProgress {
   };
 }
 
+/**
+ * "Provisioning resources" is one step for the user and several for the provisioner, so the streamed apply detail wins
+ * over the step's own copy.
+ */
+function detailFor(state: ProgressState, stage: Stage): string {
+  if (stage === "provision") {
+    return (state.apply ? state.detail?.[state.apply] : "") || state.detail?.provision || details.provision;
+  }
+  return state.detail?.[stage] ?? details[stage];
+}
+
 /** A stage the flow does not have (a setup stage on a returning sign-in) belongs to the step that replaces it. */
 function collapse(flow: ProgressFlow, stage: Stage): Stage {
   const stages = flowStages[flow];
   if (stages.includes(stage)) return stage;
-  return flow === "returning" ? "checking" : "workers";
+  return flow === "returning" ? "checking" : "provision";
 }

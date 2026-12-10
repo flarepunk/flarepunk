@@ -1,7 +1,7 @@
 // What this dashboard build needs from the runtime it talks to. `schema` is the highest runtime migration in
-// packages/core/migrations/runtime (0001_init.sql), so a runtime whose ledger is above or below it is talking a
+// packages/core/migrations/runtime (0002_device_keys.sql), so a runtime whose ledger is above or below it is talking a
 // different contract. The runtime ships with the release, so the two are bumped together.
-export const REQUIRES = { runtime: ">=0.1.0", schema: 1 } as const;
+export const REQUIRES = { runtime: ">=0.1.0", schema: 2 } as const;
 
 export type Version = { major: number; minor: number; patch: number };
 

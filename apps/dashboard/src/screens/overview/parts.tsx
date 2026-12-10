@@ -29,10 +29,14 @@ import {
   TextAaIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Kind, Metric } from "./model.ts";
 import type { MediaRequest } from "../../authorized-media.ts";
 import { useAuthorizedObjectUrl } from "../../authorized-media.tsx";
+import { rememberedScreenshot } from "../../screenshot-memory.ts";
+
+/** A cached frame comes back well under this; past it the runtime is most likely taking a new screenshot. */
+const CAPTURE_HINT_MS = 1500;
 
 const kindMeta: Record<Kind, { label: string; color: string; icon: Icon }> = {
   d1: { label: "D1 Database", color: "#5491F6", icon: DatabaseIcon },
@@ -215,13 +219,23 @@ export function BrowserFrame({
 }) {
   const known = frameStatus(siteStatus);
   // A known page status is drawn instead of the screenshot, so there is nothing to load then.
-  const { url, status: failed, error, type, loading } = useAuthorizedObjectUrl(known == null ? (preview ?? null) : null, {
+  const request = known == null ? (preview ?? null) : null;
+  const { url, status: failed, error, type, loading } = useAuthorizedObjectUrl(request, {
     timeoutMs: 25_000,
+    remember: true,
   });
+  // The last frame this page saw for the same project/preview, captured when the request starts so the fresh copy
+  // replacing it in memory cannot pull it out from under the screen before the new image has decoded.
+  const path = request?.path ?? "";
+  const [held, setHeld] = useState(() => ({ path, url: rememberedScreenshot(path) }));
+  if (held.path !== path) setHeld({ path, url: rememberedScreenshot(path) });
+  const remembered = held.path === path ? held.url : "";
+  const slow = useSlow(loading, CAPTURE_HINT_MS);
   // The URL the browser finished with, keyed so a new screenshot starts hidden and unloaded.
   const [rendered, setRendered] = useState<{ url: string; ok: boolean } | null>(null);
   // 404 `no_screenshot` is a Worker with no page to capture: the empty skeleton, never a warning.
-  const missing = failed === 404 || error === "no_screenshot";
+  // 409 `worker_changed` outlasting its retries is a project switch still landing: also the skeleton, not "409".
+  const missing = failed === 404 || error === "no_screenshot" || error === "worker_changed";
   const notAnImage = type !== "" && !type.startsWith("image/");
   const shown = known ?? (missing || notAnImage ? null : failed);
   const ready = url !== "" && rendered?.url === url && rendered.ok;
@@ -235,8 +249,12 @@ export function BrowserFrame({
         ? "failed"
         : "idle";
 
+  // While a reload is in flight (or its new blob is still decoding) the remembered frame stands in, with no label.
+  const standIn = phase === "loading" && remembered !== "" && remembered !== url ? remembered : "";
+
   return (
     <BrowserChrome address={address}>
+      {standIn ? <img src={standIn} alt="" className="absolute inset-0 size-full" /> : null}
       {url && !notAnImage ? (
         <img
           src={url}
@@ -246,11 +264,13 @@ export function BrowserFrame({
           onError={() => setRendered({ url, ok: false })}
         />
       ) : null}
-      {phase === "ready" ? null : (
+      {phase === "ready" || standIn ? null : (
         <>
           <StageBars pulse={phase === "loading"} dim={shown != null} />
           {phase === "loading" ? (
-            <span className="absolute bottom-3 left-3 text-[11px] text-hyper-muted">Capturing screenshot…</span>
+            <span className="absolute bottom-3 left-3 text-[11px] text-hyper-muted">
+              {slow ? "Capturing screenshot…" : "Loading preview…"}
+            </span>
           ) : null}
           {shown ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
@@ -262,6 +282,18 @@ export function BrowserFrame({
       )}
     </BrowserChrome>
   );
+}
+
+/** True once `active` has stayed true for `ms`; resets as soon as it goes false. */
+function useSlow(active: boolean, ms: number): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!active) return;
+    const timer = setTimeout(() => setSlow(true), ms);
+    return () => clearTimeout(timer);
+  }, [active, ms]);
+  return slow;
 }
 
 function frameStatus(status: number | null | undefined): number | null {

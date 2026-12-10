@@ -41,7 +41,7 @@ One Cloudflare OAuth grant, held by the Runtime and shared by that Installation'
 _Avoid_: link, session, integration
 
 **Session**:
-A dashboard's hold on a Runtime: a short-lived bearer token kept in memory while the tab is open.
+A dashboard's hold on a Runtime: a short-lived bearer token kept in memory while the tab is open, renewed by the Runtime, and restored after a reload by the device key the browser remembered.
 _Avoid_: cookie, login
 
 ### Projects and resources

@@ -209,7 +209,7 @@ test("the operator endpoint stays on the cloud and sends neither credentials nor
 
 test("a write is refused locally while an update is pending, and reads keep working", async () => {
   runtimeHarness();
-  applyHealth({ version: "0.1.0", schema: 2 });
+  applyHealth({ version: "0.1.0", schema: 3 });
   const { calls } = recordFetch(() => Response.json({ ok: true }));
 
   await assert.rejects(
@@ -225,7 +225,7 @@ test("a write is refused locally while an update is pending, and reads keep work
 
 test("the update itself is not blocked by the write block", async () => {
   runtimeHarness();
-  applyHealth({ version: "0.1.0", schema: 2 });
+  applyHealth({ version: "0.1.0", schema: 3 });
   const { calls } = recordFetch(() => Response.json({ updated: true, version: "0.2.0" }));
 
   const response = await runtimeRequest("/update", { method: "POST" });
@@ -237,7 +237,7 @@ test("the update itself is not blocked by the write block", async () => {
 
 test("a 409 contract_upgrade_required flips the dashboard into the breaking state", async () => {
   runtimeHarness();
-  applyHealth({ version: "0.1.0", schema: 1 });
+  applyHealth({ version: "0.1.0", schema: 2 });
   recordFetch(() => Response.json({ error: "contract_upgrade_required" }, { status: 409 }));
 
   const response = await connectFetch("/connect/workers");

@@ -39,6 +39,6 @@ test("an unreadable version or an unsupported range is not satisfied", () => {
 
 test("the dashboard declares what it needs from the runtime", () => {
   assert.equal(REQUIRES.runtime, ">=0.1.0");
-  // packages/core/migrations/runtime/0001_init.sql is the highest migration in this release.
-  assert.equal(REQUIRES.schema, 1);
+  // packages/core/migrations/runtime/0002_device_keys.sql is the highest migration in this release.
+  assert.equal(REQUIRES.schema, 2);
 });

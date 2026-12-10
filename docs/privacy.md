@@ -6,13 +6,11 @@ This page is the full account: what each piece holds, what passes through, how l
 
 ## The statement
 
-The sign-in page says this, in these words (`apps/dashboard/src/screens/connect.tsx`):
+The signed-out splash says this, in these words (`apps/dashboard/src/screens/start/start.tsx`):
 
-> **Your data stays in your Cloudflare account.** On first connect, Flarepunk sets up a small backend in the account you choose: two Workers (`flarepunk-runtime`, `flarepunk-mcp`), a D1 database (`flarepunk-data`) and a KV namespace (`flarepunk-cache`). Your projects, settings and activity are stored there, not on Flarepunk servers. It's designed to run comfortably within Cloudflare's free tier, and you can delete it any time.
+> OAuth via Cloudflare, no client secret. Your projects, settings and Cloudflare grant live in a backend in your own account — Flarepunk keeps none of it. Revoke anytime in Cloudflare under Manage OAuth authorizations.
 
-Under the button: *Revoke the grant in Cloudflare at any time. Deleting the backend from your account removes the data.*
-
-Behind **What we create** the page lists each resource it creates — including that the runtime holds the Cloudflare grant — why each write scope is needed, the exact scope list, and the one disclosed hop: *During first setup your Cloudflare token passes through Flarepunk's setup service once. It isn't stored or logged. After that the dashboard talks straight to your backend.*
+Under the button: *Running the first time? See what resources we build and scopes we ask for* — a link to [first-connect.md](first-connect.md), which lists every resource first connect creates, every scope with the code that needs it, how the browser stays signed in, and how to remove the installation. The splash's other copy says the same in one sentence: *First connect sets up a small backend in your account; nothing else deploys until you say so.*
 
 ## What Flarepunk stores
 
@@ -46,12 +44,12 @@ Cloudflare keeps platform request logs and metrics for Flarepunk's own Workers �
 
 - **Cloudflare.** It hosts your backend and your data, and it issues your grant.
 - **Flarepunk's releases.** Your backend updates itself from signed releases and can upload Workers in your account through your own grant (`apps/runtime/src/update.ts`). A malicious or compromised release could misuse that access. The signature check and the reproducible bundles reduce the risk; they do not remove it.
-- **The dashboard code Flarepunk serves.** It runs in your browser and holds a short-lived backend token while the tab is open. A tampered build could misuse that token for as long as the tab lives.
+- **The dashboard code Flarepunk serves.** It runs in your browser and holds a short-lived backend token while the tab is open. A tampered build could misuse that token for as long as the tab lives, and — because the remembered device can mint a fresh one — for as long as that device is registered. Revoking the device (logout, or `POST /auth/device/revoke`) and the grant are what bound it.
 - **People with access to your Cloudflare account.** They can read your Flarepunk data and your grant, the same as any other data in that account.
 
 ## Your backend: what it holds
 
-The runtime is a Worker in your account (`apps/runtime`). It has two storage bindings and, optionally, Browser Run for screenshots.
+The runtime is a Worker in your account (`apps/runtime`). It has two storage bindings (D1 and KV) and a Browser Run binding for screenshots; first connect attaches all three (`apps/cloud/src/provisioner/apply.ts`).
 
 ### D1 `flarepunk-data`
 
@@ -64,12 +62,13 @@ The runtime is a Worker in your account (`apps/runtime`). It has two storage bin
 | `project_repos` | Repo namespace, name, full name, production branch | Sealed per column; lookups go through the Project |
 | `activity` | Actor kind, the event, the tool, a one-line summary, `{kind, op, id}` changes | Summary sealed; who, when, which tool and which opaque ids stay plaintext. Never query results. |
 | `members` | One row: your `cf:<cloudflare user id>` subject and the `owner` role | Plaintext; it is the identity check |
-| `settings` | The installation marker, the selected Worker, the cached account name, the schema ledger bookkeeping, the refresh and migration leases, the update cache | Mixed: the account name is sealed, the rest is control data |
+| `settings` | The installation marker, the selected Worker, the cached account name, the schema ledger bookkeeping, the refresh and migration leases, the update cache, and the outstanding device challenges (`device_challenge:<id>`, a SHA-256 hash with an expiry) | Mixed: the account name is sealed, the rest is control data |
 | `oauth_clients`, `oauth_codes`, `access_tokens`, `refresh_tokens` | MCP clients that registered with this runtime, and the runtime's own bearer and OAuth tokens | Codes and tokens are SHA-256 hashes only |
 | `rate_limits` | Per-route, per-IP and per-subject counters | Plaintext counters, swept by the daily cron |
+| `device_keys` | Browsers that are remembered: the random device id, your `cf:<cloudflare user id>` subject, the ECDSA P-256 **public** key as JWK, and the sliding 30-day expiry (`packages/core/migrations/runtime/0002_device_keys.sql`) | The public key is not a secret, and the private half never leaves the browser. No bearer and no long-lived token is in this row. |
 | `schema_migrations` | The migration ledger: version, name, checksum | Plaintext |
 
-That is the whole schema. It is one baseline migration (`packages/core/migrations/runtime/0001_init.sql`), applied by the runtime itself on its first request; there is no upgrade series to replay and no second feed — `feed.list` reads these `activity` rows.
+That is the whole schema: two migrations in `packages/core/migrations/runtime/`, `0001_init.sql` and `0002_device_keys.sql`, applied by the runtime itself on its first request. There is no third feed — `feed.list` reads these `activity` rows.
 
 Sealing is AES-GCM with a key derived by HKDF-SHA256 from `FIELD_KEY`; the column name is the additional data, so a sealed value cannot be moved to another column. Lookups use a keyed HMAC over the same key, so equal values share a hash but cannot be guessed offline (`apps/runtime/src/seal.ts`).
 
@@ -99,12 +98,13 @@ Agents do not talk to the runtime directly. They talk to a second Worker in the 
 
 The opt-in relay in front of this Worker is described under [What passes through](#what-passes-through-without-being-stored).
 
-### Nothing in browser storage but four named keys
+### Nothing in browser storage but the named keys and one device record
 
-The dashboard holds the runtime bearer in memory only, so closing the tab ends it. `scripts/boundary-rules.mjs` allows exactly these browser-storage keys and the check fails on any other key or storage API:
+The dashboard holds the runtime bearer in memory only, so nothing durable in the browser is a credential. `scripts/boundary-rules.mjs` allows exactly these browser-storage keys and one IndexedDB module, and the check fails on anything else:
 
 - `sessionStorage`: `fp-first-run` (a UI flag), `fp-oauth-pending` (the PKCE verifier and state of a sign-in in flight), `fp-form-stash` (what you typed into a form, across the reload of an update; a field whose name looks like a credential is never stashed).
 - `localStorage`: `fp-runtime-url` (your backend's URL, which is public on the internet).
+- IndexedDB, in `apps/dashboard/src/device-key.ts` only: the `flarepunk` database, `device` store, one record per backend origin holding the device id, the runtime URL and a **non-extractable** ECDSA P-256 `CryptoKey`. Only its public half is registered with your backend. A reload or a new tab signs a one-minute challenge and gets a fresh one-hour bearer without a Cloudflare round trip (`apps/runtime/src/device.ts`); the record slides 30 days out on every use, and logout (`POST /auth/device/revoke`) deletes both the row and the record. Closing the tab does not end the session any more — a reload restores it from that key, and the logout button is what ends it.
 
 No cookie is set or read anywhere in Flarepunk (`apps/runtime/src/http.ts`, `apps/dashboard/src/service-apis/transport.ts`, `apps/cloud/src/index.ts`): every route answers CORS for the dashboard origin only and never allows credentials.
 
@@ -117,6 +117,7 @@ The purge (`apps/runtime/src/retention.ts`) deletes:
 - expired OAuth codes, access tokens and refresh tokens
 - a spent WebSocket ticket
 - rate-limit counters past their reset time
+- remembered devices past their 30-day sliding expiry, and their outstanding challenges
 - activity older than 90 days, keeping the newest row so the sequence number never restarts
 
 Feedback is not on a timer, and there is no self-serve delete for it: it is the one record Flarepunk keeps, and the endpoint that writes it is the only route that touches it (`apps/cloud/src/allowlist.ts`).
@@ -125,7 +126,7 @@ Feedback is not on a timer, and there is no self-serve delete for it: it is the 
 
 These are the rules `scripts/check-boundaries.mjs` enforces today, with the shared rule text in `scripts/boundary-rules.mjs`:
 
-- **Browser storage** is the allowlist above: three `sessionStorage` keys and one `localStorage` key. Widening it is a reviewed change, not an accident.
+- **Browser storage** is the allowlist above: three `sessionStorage` keys, one `localStorage` key, and one module (`apps/dashboard/src/device-key.ts`) allowed to name IndexedDB. Widening it is a reviewed change, not an accident.
 - **No Cloudflare token in the browser.** `CF_API_TOKEN` may appear only in the runtime's env type, the module that calls the API with it, and the example dev vars. The runtime may not touch `localStorage` or `sessionStorage` at all.
 - **One path to the token endpoint on each side.** On the cloud Worker only `apps/cloud/src/provisioner/oauth.ts` may reach `dash.cloudflare.com/oauth2/token`; in the runtime only `grant.ts` and `signin.ts` may. A third caller would be a second place that can mint, rotate or leak the grant.
 - **No key material on the cloud Worker.** `TOKEN_ENCRYPTION_KEY`, `client_secret`, `sealForSession`, `SESSION_KEY`, `FIELD_KEY` and `BOOTSTRAP_TOKEN` fail the check anywhere under `apps/cloud/src`.
@@ -135,7 +136,7 @@ These are the rules `scripts/check-boundaries.mjs` enforces today, with the shar
 - **No credential-shaped log line** in the runtime.
 - **No real email address or account subdomain** in source, configs or scripts; placeholders only, with real values in `.dev.vars` or Worker secrets.
 
-The tests that keep these honest: `apps/cloud/src/provisioner/*.test.ts` (the provisioner writes nothing, seals the continuation, and verifies the release before any write), `apps/cloud/src/relay.test.ts`, `apps/cloud/src/feedback.test.ts`, `apps/mcp/src/test/index.test.ts`, `apps/runtime/src/test/install.test.ts`, `apps/runtime/src/test/grant.test.ts`, `apps/runtime/src/test/mcp.test.ts`, `apps/runtime/src/test/retention.test.ts` and `apps/runtime/src/test/boundary-rules.test.ts`.
+The tests that keep these honest: `apps/cloud/src/provisioner/*.test.ts` (the provisioner writes nothing, seals the continuation, and verifies the release before any write), `apps/cloud/src/relay.test.ts`, `apps/cloud/src/feedback.test.ts`, `apps/mcp/src/test/index.test.ts`, `apps/runtime/src/test/install.test.ts`, `apps/runtime/src/test/grant.test.ts`, `apps/runtime/src/test/mcp.test.ts`, `apps/runtime/src/test/retention.test.ts`, `apps/runtime/src/test/device.test.ts`, `apps/dashboard/src/device-key.test.ts` and `apps/runtime/src/test/boundary-rules.test.ts`.
 
 ## Open items
 

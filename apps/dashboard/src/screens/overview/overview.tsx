@@ -692,7 +692,7 @@ function Header({
         </div>
         <div className={`min-w-0 w-full p-7 pb-0 transition-opacity lg:w-fit lg:shrink-0 lg:p-[28px_28px_0_0] ${previewSwitching ? "opacity-60" : ""}`}>
           <BrowserFrame
-            preview={previewSlug || site ? previewMedia(previewSlug) : null}
+            preview={previewSlug || site ? previewMedia(previewSlug, map.name) : null}
             siteStatus={previewSlug ? branch?.siteStatus : siteStatus}
             address={address}
           />

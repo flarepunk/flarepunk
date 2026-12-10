@@ -11,9 +11,8 @@ stateless provisioner (`apps/cloud/src/provisioner/release.ts`) and the runtime 
 agree on what was signed.
 
 The published releases live in the `flarepunk-releases` R2 bucket, served at `releases.flarepunk.com`.
-`v0.1.0` (2026-12-09) is the current one: schema 1, both bundles, signed with `prod-2026-12`. It was built and signed
-from the operator's working copy and uploaded by hand, because the repo had no commit or tag to build from at that
-point; the tag-driven workflow below is the path for every release after it.
+`v0.1.0` (2026-12-09) is the current one: schema 1, both bundles, signed with `prod-2026-12`. It is tagged (`v0.1.0`)
+and was built, signed and published by the tag-driven workflow below, the same path as every release after it.
 
 ## What a release contains
 
@@ -180,12 +179,13 @@ form, so reformatting a published manifest does not invalidate it.
 To check a published release, rebuild it at the same version with a fixed `--published-at` and compare the hashes:
 
 ```sh
-node scripts/release/build.mjs --version 0.1.0 --out /tmp/release --published-at "<the manifest's publishedAt>"
-shasum -a 256 /tmp/release/v0.1.0/runtime/index.js   # compare with the published manifest
+node scripts/release/build.mjs --version 0.1.0 --out dist/verify --published-at "<the manifest's publishedAt>"
+shasum -a 256 dist/verify/v0.1.0/runtime/index.js   # compare with the published manifest
 ```
 
-`v0.1.0` itself has no tag to check out, so its rebuild has to start from the same working tree it was signed from.
-Once a release is tagged, `git checkout v<version>` replaces that step.
+Check out the release's tag first (`git checkout v<version>`, then `pnpm install --frozen-lockfile`). `--out` is
+always joined onto the repo root, even when it starts with `/`. Rebuilding `v0.1.0` this way with
+`--published-at "2026-12-09T19:17:08-05:00"` reproduces both published bundle hashes exactly.
 
 ## Publishing
 
@@ -204,9 +204,6 @@ complete and no client ever sees a manifest naming a bundle that is not there ye
 
 Every file in the tree except `manifest.json` goes up first — the two bundles and `manifest.unsigned.json` — and
 `v<version>/runtime/index.js` and `v<version>/mcp/index.js` are the only ones the updater and the provisioner fetch.
-
-`v0.1.0` predates the first tagged build: it was uploaded by hand, from the operator's working copy, with the same
-layout and the same cache headers as the job above.
 
 ## Future work: Rekor and Sigstore
 

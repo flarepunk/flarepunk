@@ -11,8 +11,9 @@ stateless provisioner (`apps/cloud/src/provisioner/release.ts`) and the runtime 
 agree on what was signed.
 
 The published releases live in the `flarepunk-releases` R2 bucket, served at `releases.flarepunk.com`.
-`v0.1.0` (2026-12-09) is the current one: schema 1, both bundles, signed with `prod-2026-12`. It is tagged (`v0.1.0`)
-and was built, signed and published by the tag-driven workflow below, the same path as every release after it.
+`v0.1.1` (2026-12-10) is the current one: schema 2 (adds `0002_device_keys.sql`), both bundles, signed with
+`prod-2026-12`. `v0.1.0` (2026-12-09, schema 1) came before it. Both are tagged and were built, signed and published by
+the tag-driven workflow below.
 
 ## What a release contains
 

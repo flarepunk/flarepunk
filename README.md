@@ -4,7 +4,7 @@ Flarepunk is a control room for a Cloudflare account. It groups Workers, D1, KV,
 
 Your Projects and your Cloudflare grant live in a small backend that Flarepunk sets up **in your own Cloudflare account**. Flarepunk's own servers keep no project data and no Cloudflare credentials; the only thing they store about you is feedback you choose to send.
 
-> Status: `v0.1.0`, published and deployed. The signed release is live at `releases.flarepunk.com` and the hosted front door serves this build. The npm packages are still `0.0.0` and unpublished, so run the CLI, SDK and MCP server from this repo.
+> Status: `v0.1.1`, published and deployed. The signed release is live at `releases.flarepunk.com` and the hosted front door serves this build. The npm packages are still `0.0.0` and unpublished, so run the CLI, SDK and MCP server from this repo.
 
 ## Contents
 

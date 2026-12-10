@@ -232,6 +232,13 @@ test("the release source verifies the signature, the bundle hashes and the manif
   assertEqual(shapeCode, "release_manifest_invalid", "manifest shape checked");
 });
 
+test("an unreadable listing is a 502 with its own code, not a plan full of missing resources", async () => {
+  const fake = fakeCloudflare({ scriptsPaging: "endless" });
+  const { body } = await exchange(fake.fetchImpl);
+  const response = await post("/provision/v1/plan", { continuation: body.continuation, accountId: "account-1" }, { fetchImpl: fake.fetchImpl });
+  assertEqual([response.status, ((await response.json()) as { error: string }).error], [502, "resource_list_incomplete"], "plan refuses to guess");
+});
+
 for (const [name, fn] of cases) {
   await fn();
   console.log(`ok - ${name}`);

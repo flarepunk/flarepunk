@@ -7,7 +7,7 @@
 import { cf, jsonBody } from "./cf.ts";
 import { sha256Hex, utf8 } from "./crypto.ts";
 import { CACHE_NAMESPACE, DATA_DATABASE, inspect, MCP_SCRIPT, RUNTIME_COMPATIBILITY_DATE, RUNTIME_SCRIPT } from "./map.ts";
-import type { ApplyResult, Continuation, FetchLike, ProvisionConfig, ProvisionEvent, ProvisionStep, Release, ReleaseSource } from "./types.ts";
+import { ProvisionError, type ApplyResult, type Continuation, type FetchLike, type ProvisionConfig, type ProvisionEvent, type ProvisionStep, type Release, type ReleaseSource } from "./types.ts";
 
 const CRON = "17 3 * * *";
 /** workers.dev takes a moment to answer after the first upload; retries are bounded and injected as sleep in tests. */
@@ -40,7 +40,14 @@ export function applyProvision(options: ApplyOptions): ReadableStream<Uint8Array
       try {
         await run(options, emit);
       } catch (error) {
-        const code = error instanceof Error && error.message.startsWith("release_") ? error.message : "provision_failed";
+        // A list the provisioner could not read completely is its own code (`resource_list_incomplete`), never a generic
+        // failure: the caller has to know the account was not inspected rather than that the write half broke.
+        const code =
+          error instanceof ProvisionError
+            ? error.code
+            : error instanceof Error && error.message.startsWith("release_")
+              ? error.message
+              : "provision_failed";
         console.error("provision_apply_failed", code);
         if (!finished) emit({ done: false, error: code });
       } finally {
@@ -87,21 +94,24 @@ async function run(options: ApplyOptions, emit: (event: ProvisionEvent | ApplyRe
     if (result.ok) emit({ step: "agents", state: "done", detail: `${MCP_SCRIPT} is deployed` });
     return result;
   };
+  // Installed already: no upload, no grant handover, and only a Worker a previous run never reached is still created.
+  const finishInstalled = async (installationId: string | null): Promise<void> => {
+    if (installationId && inspected.mcp?.marker === installationId) {
+      emit({ done: true, runtimeUrl });
+      return;
+    }
+    // The MCP Worker is missing: a previous run stopped between the handover and the agents step.
+    const finished = installationId ? await agents(installationId) : { ok: false as const, status: 0, code: "installation_id_missing" };
+    if (!finished.ok) return fail("agents", `Deploying ${MCP_SCRIPT} failed.`, finished.status, finished.code);
+    emit({ done: true, runtimeUrl });
+  };
 
   // Returning user on a new browser: everything is already in place, so there is nothing to create and no grant to hand over.
   if (inspected.plan.installed) {
     emit({ step: "backend", state: "active", detail: "Checking your backend" });
     // TODO(phase 3): run the release update check here and report a newer version before the dashboard signs in.
     emit({ step: "backend", state: "done", detail: `${RUNTIME_SCRIPT} is already installed at ${runtimeUrl}` });
-    const installationId = inspected.installationId;
-    if (installationId && inspected.mcp?.marker === installationId) {
-      emit({ done: true, runtimeUrl });
-      return;
-    }
-    // Installed, but the MCP Worker is missing: a previous run stopped between the handover and the agents step.
-    const finished = installationId ? await agents(installationId) : { ok: false as const, status: 0, code: "installation_id_missing" };
-    if (!finished.ok) return fail("agents", `Deploying ${MCP_SCRIPT} failed.`, finished.status, finished.code);
-    emit({ done: true, runtimeUrl });
+    await finishInstalled(inspected.installationId);
     return;
   }
 
@@ -140,16 +150,17 @@ async function run(options: ApplyOptions, emit: (event: ProvisionEvent | ApplyRe
     state: "active",
     detail: `Deploying ${RUNTIME_SCRIPT} v${release.manifest.version} (sha256 ${release.manifest.runtime.sha256.slice(0, 12)}…)`,
   });
-  const current = inspected.runtime;
-  const upToDate = current !== null && current.marker === installationId && current.version === release.manifest.version;
-  if (!upToDate) {
-    const metadata = runtimeMetadata(options, release.manifest.version, databaseId, cacheId, installationId, challenge);
-    const response = await uploadScript(options.fetchImpl, token, accountId, RUNTIME_SCRIPT, metadata, release.runtime);
-    if (!response.ok) return fail("backend", `Uploading ${RUNTIME_SCRIPT} failed.`, response.status, "runtime_upload_failed");
-  }
+  // A backend that is not installed yet is always uploaded, even when its marker and version already match (a run that
+  // stopped before /install): the deployed script only accepts the nonce whose hash it carries, so the challenge this run
+  // is about to send has to be deployed with it. INSTALLATION_ID and the rest of the bindings stay what they were, and
+  // keep_bindings carries the secrets /install wrote on a previous attempt.
+  const metadata = runtimeMetadata(options, release.manifest.version, databaseId, cacheId, installationId, challenge);
+  const uploaded = await uploadScript(options.fetchImpl, token, accountId, RUNTIME_SCRIPT, metadata, release.runtime);
+  if (!uploaded.ok) return fail("backend", `Uploading ${RUNTIME_SCRIPT} failed.`, uploaded.status, "runtime_upload_failed");
+  // The schedules endpoint takes the list as the whole body (a top-level array), not wrapped in a `schedules` field.
   const schedules = await call(`/accounts/${accountId}/workers/scripts/${RUNTIME_SCRIPT}/schedules`, {
     method: "PUT",
-    ...jsonBody({ schedules: [{ cron: CRON }] }),
+    ...jsonBody([{ cron: CRON }]),
   });
   if (!schedules.ok) return fail("backend", "Setting the daily cron trigger failed.", schedules.status, "cron_failed");
   const exposed = await call(`/accounts/${accountId}/workers/scripts/${RUNTIME_SCRIPT}/subdomain`, { method: "POST", ...jsonBody({ enabled: true }) });
@@ -161,10 +172,18 @@ async function run(options: ApplyOptions, emit: (event: ProvisionEvent | ApplyRe
   if (install.status === 410) {
     // The backend was installed already (a rerun, or a lost response): report it and do not hand the grant over again.
     emit({ step: "database", state: "done", detail: "This backend was already installed." });
-    emit({ done: true, runtimeUrl });
+    // Only the marker the inspection read names the installed backend; a run that had to mint one cannot label the
+    // agents, so it ends here instead of deploying a Worker under an id nothing else carries.
+    if (inspected.installationId) await finishInstalled(inspected.installationId);
+    else emit({ done: true, runtimeUrl });
     return;
   }
-  if (!install.body) return fail("database", "Installing the backend failed.", install.status, "install_failed");
+  if (!install.body) {
+    // 401 is the runtime refusing the nonce: the script answering is not the one this run deployed, which a retry cannot
+    // fix, so it is reported as its own code instead of a generic install failure.
+    const code = install.status === 401 ? "install_unauthorized" : "install_failed";
+    return fail("database", "Installing the backend failed.", install.status, code);
+  }
   emit({ step: "database", state: "done", detail: `Applied ${install.body.migrations ?? 0} migrations` });
 
   const deployed = await agents(installationId);

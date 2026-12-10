@@ -4,7 +4,7 @@
 
 Email **team@flarepunk.com**. Please don't open a public issue for security problems.
 
-Include what you found, how to reproduce it, and which part is affected (`apps/runtime`, `apps/cloud`, `apps/connect`, the dashboard or the CLI). We'll acknowledge your report, keep you updated while we fix it, and credit you when the fix ships unless you'd rather stay anonymous.
+Include what you found, how to reproduce it, and which part is affected (`apps/runtime`, `apps/cloud`, `apps/mcp`, the dashboard or the CLI). We'll acknowledge your report, keep you updated while we fix it, and credit you when the fix ships unless you'd rather stay anonymous.
 
 ## Scope
 

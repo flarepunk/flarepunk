@@ -1,4 +1,4 @@
-// Screenshots of a Project's live site for the dashboard's preview cards (ported from apps/connect/src/preview.ts).
+// Screenshots of a Project's live site for the dashboard's preview cards.
 //
 // The capture URL is always resolved server-side — the infra map for production, the preview resolver for a slug — and
 // never taken from the request: the request only names a preview.

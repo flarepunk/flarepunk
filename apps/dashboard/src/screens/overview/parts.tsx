@@ -184,7 +184,7 @@ function BrowserChrome({
           )}
         </div>
       </div>
-      {/* Capture viewport is 1200×675 (apps/connect/src/preview.ts). */}
+      {/* Capture viewport is 1200×675 (apps/runtime/src/connect/screenshot.ts). */}
       <div className="relative aspect-[1200/675] w-full overflow-hidden bg-hyper-sidebar">{children}</div>
     </div>
   );

@@ -1,7 +1,7 @@
 // Read-only inspection of one account: which of our resources already exist, and whether each one is ours (its marker
 // agrees), looks like ours but has no marker (adoptable after one confirmation), or is somebody else's (conflict).
 // Nothing in here writes. `inspect` is the single source of truth for both `plan` and `apply`.
-import { cf, cfJson, jsonBody } from "./cf.ts";
+import { cf, cfJson, cfList, jsonBody } from "./cf.ts";
 import { requireAccount } from "./oauth.ts";
 import type { Continuation, FetchLike, Plan, PlannedResource, Release, ReleaseSource, ResourceState } from "./types.ts";
 
@@ -16,6 +16,14 @@ export const MARKER_KEY = "__flarepunk";
 export const RUNTIME_COMPATIBILITY_DATE = "2026-10-01";
 /** The keys the runtime writes into flarepunk-cache. A namespace holding anything else belongs to someone else. */
 const OUR_KV_KEYS = [MARKER_KEY, "infra:", "preview:", "screenshot:"];
+/**
+ * Cloudflare keeps its own tables in every D1 database: `_cf_KV` from the moment it is created, `sqlite_*` once a table
+ * uses AUTOINCREMENT. They are never a user's data, so the catalog query leaves them out and the code below drops them
+ * again (a database is only "empty" when nothing the user could own is in it).
+ */
+const USER_TABLES_SQL =
+  "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+const INTERNAL_TABLE = /^(_cf_|sqlite_)/;
 
 type DatabaseFacts = { name: string; id: string; marker: string | null; looksOurs: boolean; empty: boolean };
 type CacheFacts = { title: string; id: string; marker: string | null; looksOurs: boolean };
@@ -120,8 +128,7 @@ export async function lookupRuntime(input: { fetchImpl: FetchLike; continuation:
   await requireAccount(input.fetchImpl, token, input.accountId);
   const subdomain = await workersSubdomain(input.fetchImpl, token, input.accountId);
   if (!subdomain) return { runtimeUrl: null };
-  const { result } = await cfJson<{ id?: unknown }[]>(input.fetchImpl, token, `/accounts/${input.accountId}/workers/scripts?per_page=100`);
-  const exists = (result ?? []).some((entry) => entry.id === RUNTIME_SCRIPT);
+  const exists = (await listWorkers(input.fetchImpl, token, input.accountId)).some((entry) => entry.id === RUNTIME_SCRIPT);
   return { runtimeUrl: exists ? `https://${RUNTIME_SCRIPT}.${subdomain}.workers.dev` : null };
 }
 
@@ -144,13 +151,15 @@ async function workersSubdomain(fetchImpl: FetchLike, token: string, accountId: 
 async function findDatabases(fetchImpl: FetchLike, token: string, accountId: string): Promise<DatabaseFacts[]> {
   const found: DatabaseFacts[] = [];
   for (const name of [DATA_DATABASE, SELF_HOSTED_DATABASE]) {
-    const { result } = await cfJson<{ uuid?: unknown; name?: unknown }[]>(
+    // Cloudflare's `name` filter is a substring match, so `flarepunk` also answers with `flarepunk-operator` and
+    // `flarepunk-data`: the exact name is decided here, after walking every page the filter returned.
+    const entries = await cfList<{ uuid?: unknown; name?: unknown }>(
       fetchImpl,
       token,
       `/accounts/${accountId}/d1/database?name=${encodeURIComponent(name)}`,
     );
-    for (const entry of result ?? []) {
-      if (typeof entry.uuid !== "string" || typeof entry.name !== "string") continue;
+    for (const entry of entries) {
+      if (typeof entry.uuid !== "string" || typeof entry.name !== "string" || entry.name !== name) continue;
       if (found.some((database) => database.id === entry.uuid)) continue;
       found.push({ id: entry.uuid, name: entry.name, ...(await probeDatabase(fetchImpl, token, accountId, entry.uuid)) });
     }
@@ -167,10 +176,13 @@ async function probeDatabase(
   const markerRows = await databaseQuery(fetchImpl, token, accountId, databaseId, "SELECT value FROM settings WHERE key = 'installation_id'");
   const value = markerRows?.[0]?.value;
   if (typeof value === "string" && value) return { marker: value, looksOurs: true, empty: false };
-  const schema = await databaseQuery(fetchImpl, token, accountId, databaseId, "SELECT name FROM sqlite_master WHERE type = 'table'");
-  const tables = new Set((schema ?? []).map((row) => String(row.name ?? "")));
-  // A database with no tables at all holds nothing to overwrite: the storage step of an interrupted apply creates exactly
-  // this, so it is adoptable (after one confirmation) instead of a conflict. A failed schema read is not "empty".
+  const schema = await databaseQuery(fetchImpl, token, accountId, databaseId, USER_TABLES_SQL);
+  const tables = new Set(
+    (schema ?? []).map((row) => String(row.name ?? "")).filter((name) => name !== "" && !INTERNAL_TABLE.test(name)),
+  );
+  // A database with no user tables holds nothing to overwrite: the storage step of an interrupted apply creates exactly
+  // this (a fresh D1 answering with `_cf_KV` and nothing else), so it is adoptable (after one confirmation) instead of a
+  // conflict. A failed schema read is not "empty".
   const empty = schema !== null && tables.size === 0;
   const looksOurs = empty || tables.has("schema_migrations") || (tables.has("projects") && tables.has("members") && tables.has("settings"));
   return { marker: null, looksOurs, empty };
@@ -190,12 +202,8 @@ async function databaseQuery(
 }
 
 async function findCache(fetchImpl: FetchLike, token: string, accountId: string): Promise<CacheFacts | null> {
-  const { result } = await cfJson<{ id?: unknown; title?: unknown }[]>(
-    fetchImpl,
-    token,
-    `/accounts/${accountId}/storage/kv/namespaces?per_page=100`,
-  );
-  const namespace = (result ?? []).find((entry) => entry.title === CACHE_NAMESPACE && typeof entry.id === "string");
+  const namespaces = await cfList<{ id?: unknown; title?: unknown }>(fetchImpl, token, `/accounts/${accountId}/storage/kv/namespaces`);
+  const namespace = namespaces.find((entry) => entry.title === CACHE_NAMESPACE && typeof entry.id === "string");
   if (!namespace || typeof namespace.id !== "string") return null;
   const marker = await cacheMarker(fetchImpl, token, accountId, namespace.id);
   if (marker) return { id: namespace.id, title: CACHE_NAMESPACE, marker, looksOurs: true };
@@ -221,9 +229,13 @@ async function cacheMarker(fetchImpl: FetchLike, token: string, accountId: strin
   }
 }
 
+/** Every script in the account, all pages: the first page is not the account. */
+async function listWorkers(fetchImpl: FetchLike, token: string, accountId: string): Promise<{ id?: unknown; tags?: unknown }[]> {
+  return cfList<{ id?: unknown; tags?: unknown }>(fetchImpl, token, `/accounts/${accountId}/workers/scripts`);
+}
+
 async function findWorker(fetchImpl: FetchLike, token: string, accountId: string, name: string): Promise<WorkerFacts | null> {
-  const { result } = await cfJson<{ id?: unknown; tags?: unknown }[]>(fetchImpl, token, `/accounts/${accountId}/workers/scripts?per_page=100`);
-  const script = (result ?? []).find((entry) => entry.id === name);
+  const script = (await listWorkers(fetchImpl, token, accountId)).find((entry) => entry.id === name);
   if (!script) return null;
   const tags = Array.isArray(script.tags) ? script.tags.filter((tag): tag is string => typeof tag === "string") : [];
   const { result: settings } = await cfJson<{ bindings?: unknown; tags?: unknown }>(

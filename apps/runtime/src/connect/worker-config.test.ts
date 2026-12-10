@@ -1,4 +1,5 @@
 import {
+  applyWorkerConfig,
   bindingNameOk,
   cronOk,
   dropNamedBinding,
@@ -86,5 +87,26 @@ throws(() => parseConfigRequest({ script: "acme-api", op: "cpu", cpuMs: 3 }), "c
 throws(() => parseConfigRequest({ script: "acme-api", op: "cron.set", crons: ["bad"] }), "bad cron is invalid");
 throws(() => parseConfigRequest({ script: "acme-api", op: "secret.put", name: "KEY", value: "" }), "empty secret is invalid");
 throws(() => parseConfigRequest({ script: "bad name", op: "logs", enabled: true }), "bad script is invalid");
+
+// cron.set writes the schedules body Cloudflare documents: a top-level array of {cron}, with no wrapped fallback.
+const scheduleCalls: { method: string; url: string; body: string | null }[] = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+  scheduleCalls.push({ method: init.method ?? "GET", url: String(input), body: init.body === undefined || init.body === null ? null : String(init.body) });
+  return Response.json({ success: true, result: {} });
+}) as typeof fetch;
+try {
+  await applyWorkerConfig("TOKEN", "account-1", { script: "acme-api", op: "cron.set", crons: ["0 * * * *", "30 2 * * *"] });
+} finally {
+  globalThis.fetch = realFetch;
+}
+assertEqual(scheduleCalls.length, 1, "one schedules PUT, no shape fallback");
+assertEqual(scheduleCalls[0]!.method, "PUT", "cron.set is a PUT");
+assertEqual(
+  scheduleCalls[0]!.url,
+  "https://api.cloudflare.com./client/v4/accounts/account-1/workers/scripts/acme-api/schedules",
+  "schedules path",
+);
+assertEqual(scheduleCalls[0]!.body, JSON.stringify([{ cron: "0 * * * *" }, { cron: "30 2 * * *" }]), "a top-level array of {cron}");
 
 console.log("worker-config tests passed");

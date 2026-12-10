@@ -200,13 +200,8 @@ async function deleteSecret(token: string, accountId: string, script: string, na
 
 async function writeCrons(token: string, accountId: string, script: string, crons: string[]): Promise<void> {
   const path = `/accounts/${accountId}/workers/scripts/${encodeURIComponent(script)}/schedules`;
-  const body = crons.map((cron) => ({ cron }));
-  try {
-    await accountJson(token, "PUT", path, body, "reconnect");
-  } catch (error) {
-    if (error instanceof Error && error.message === "reconnect") throw error;
-    await accountJson(token, "PUT", path, { schedules: body }, "reconnect");
-  }
+  // The list is the whole body: a top-level array of {cron}. Wrapping it in `{ schedules: [...] }` is a 400.
+  await accountJson(token, "PUT", path, crons.map((cron) => ({ cron })), "reconnect");
 }
 
 async function readCf(response: Response, failed: string): Promise<void> {

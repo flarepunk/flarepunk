@@ -4,6 +4,7 @@ import { applyProvision, type ApplyOptions } from "./apply.ts";
 import { sha256Hex, utf8 } from "./crypto.ts";
 import { fakeCloudflare, installedAccount, type FakeState } from "./fake-cloudflare.ts";
 import { FAKE_RELEASE_ORIGIN, fakeRelease, fakeReleaseServer, fakeReleaseSource } from "./fake-release.ts";
+import { inspect } from "./map.ts";
 import { httpReleaseSource } from "./release.ts";
 import type { Release } from "./types.ts";
 
@@ -181,6 +182,7 @@ test("the happy path runs storage → backend → database → agents and hands 
 
   // Cron, workers.dev and the MCP Worker.
   assert(fake.calls.some((call) => call.method === "PUT" && call.path === "/accounts/account-1/workers/scripts/flarepunk-runtime/schedules"), "daily cron set");
+  assertEqual(fake.state.schedules, { "flarepunk-runtime": ["17 3 * * *"] }, "the daily cron is recorded from an accepted body");
   assertEqual(fake.state.exposed, ["flarepunk-runtime", "flarepunk-mcp"], "both Workers exposed on workers.dev");
   const mcpUpload = fake.uploads.find((upload) => upload.name === "flarepunk-mcp");
   assert(mcpUpload !== undefined, "mcp uploaded");
@@ -193,6 +195,15 @@ test("the happy path runs storage → backend → database → agents and hands 
     ],
     "mcp bindings",
   );
+});
+
+test("the schedules PUT body is a top-level array of {cron}", async () => {
+  const fake = fakeCloudflare();
+  const { final } = await apply(fake, await fakeRelease());
+  assertEqual(final.done, true, "apply finishes");
+  // The fake answers 400 to any other shape (a `{ schedules: [...] }` wrapper was the live failure), so a recorded cron
+  // is proof the body matches the documented array.
+  assertEqual(fake.state.schedules, { "flarepunk-runtime": ["17 3 * * *"] }, "array body accepted");
 });
 
 test("a rerun after a partial failure resumes instead of starting over", async () => {
@@ -216,9 +227,107 @@ test("a rerun after a partial failure resumes instead of starting over", async (
   const created = (suffix: string, method = "POST") => fake.calls.filter((call) => call.method === method && call.path === `/accounts/account-1/${suffix}`).length;
   assertEqual(created("d1/database"), 1, "the database is created once");
   assertEqual(created("storage/kv/namespaces"), 1, "the cache is created once");
-  assertEqual(fake.uploads.filter((upload) => upload.name === "flarepunk-runtime").length, 1, "an up-to-date runtime is not re-uploaded");
+  // Two attempts, two uploads: the deployed script has to carry the challenge of the nonce each attempt sends.
+  assertEqual(fake.uploads.filter((upload) => upload.name === "flarepunk-runtime").length, 2, "each attempt deploys its own challenge");
   assertEqual(fake.state.d1.length, 1, "one database");
   assertEqual(fake.state.kv.length, 1, "one namespace");
+});
+
+test("a resume after cron_failed reuses the database D1 made, the empty cache and the installation id", async () => {
+  // The live shape of the failed first attempt: the storage step created both resources, the runtime was uploaded with
+  // its installation marker, and the run stopped at the cron. A fresh database answers the catalog with `_cf_KV` only,
+  // which used to read as "unrecognized" instead of "empty".
+  const seed: Partial<FakeState> = {
+    d1: [{ id: "d1-leftover", name: "flarepunk-data", marker: null, tables: ["_cf_KV"] }],
+    kv: [{ id: "kv-leftover", title: "flarepunk-cache", marker: null, keys: [] }],
+    workers: [
+      {
+        name: "flarepunk-runtime",
+        tags: ["flarepunk"],
+        bindings: [
+          { type: "plain_text", name: "INSTALLATION_ID", text: "installation-1" },
+          { type: "plain_text", name: "RUNTIME_VERSION", text: "1.2.3" },
+          // The previous attempt's challenge: its nonce is gone with that request.
+          { type: "plain_text", name: "INSTALL_CHALLENGE", text: await sha256Hex(utf8("nonce-from-the-failed-run")) },
+        ],
+      },
+    ],
+  };
+  const release = await fakeRelease();
+  const planning = fakeCloudflare(seed);
+  const inspected = await inspect({
+    fetchImpl: planning.fetchImpl,
+    releases: await fakeReleaseSource(release),
+    continuation: CONTINUATION,
+    accountId: "account-1",
+  });
+  assertEqual(
+    inspected.plan.resources.map((resource) => [resource.name, resource.state, resource.reason ?? null]),
+    [
+      ["flarepunk-data", "adoptable", "empty_database"],
+      ["flarepunk-cache", "adoptable", "empty_or_cache_keys"],
+      ["flarepunk-runtime", "ours", null],
+      ["flarepunk-mcp", "missing", null],
+    ],
+    "the plan offers both leftovers and keeps the runtime",
+  );
+  assertEqual(inspected.installationId, "installation-1", "the marker in the uploaded runtime is trusted");
+  assertEqual(inspected.plan.installed, false, "uploaded but never installed");
+
+  const fake = fakeCloudflare(seed);
+  const { final } = await apply(fake, release, ["flarepunk-data", "flarepunk-cache"]);
+  assertEqual(final.done, true, "the resume finishes");
+  assertEqual(final.token, "RUNTIME-TOKEN", "the resumed run hands the grant over");
+  assertEqual(final.installationId, "installation-1", "the same installation id is reused");
+  assertEqual(fake.state.d1.length, 1, "no second database");
+  assertEqual(fake.state.kv.length, 1, "no second namespace");
+
+  // The runtime is deployed again so that its INSTALL_CHALLENGE is the hash of this run's nonce, and /install then
+  // accepts it: without the re-upload the strict fake answers 401, which is the live failure.
+  const runtimeUploads = fake.uploads.filter((upload) => upload.name === "flarepunk-runtime");
+  assertEqual(runtimeUploads.length, 1, "the uninstalled runtime is deployed again");
+  assertEqual(
+    bindingsOf(runtimeUploads[0]!.metadata).find((binding) => binding.name === "INSTALL_CHALLENGE")?.text,
+    await sha256Hex(utf8(NONCE)),
+    "the deployed challenge is this run's nonce",
+  );
+  assertEqual(bindingsOf(runtimeUploads[0]!.metadata).find((binding) => binding.name === "INSTALLATION_ID")?.text, "installation-1", "the marker is kept");
+  assertEqual(fake.installs.length, 1, "one accepted /install");
+  assertEqual(fake.installs[0]!.authorization, `Bearer ${NONCE}`, "the accepted nonce is this run's");
+
+  const mcpUpload = fake.uploads.find((upload) => upload.name === "flarepunk-mcp");
+  assert(mcpUpload !== undefined, "the missing Worker is deployed");
+  assertEqual(
+    bindingsOf(mcpUpload.metadata).find((binding) => binding.name === "INSTALLATION_ID")?.text,
+    "installation-1",
+    "the agents step reuses the installation id",
+  );
+});
+
+test("a resume where the runtime is already installed re-uploads nothing and finishes without a handover", async () => {
+  // The other resume shape: /health says installed, so apply has no challenge to deploy and nothing to hand over. The MCP
+  // Worker is still created when a previous run stopped before the agents step.
+  const seed = installedAccount("installation-1");
+  const fake = fakeCloudflare({ ...seed, workers: seed.workers?.filter((worker) => worker.name === "flarepunk-runtime") });
+  const { final } = await apply(fake, await fakeRelease());
+  assertEqual(final, { done: true, runtimeUrl: "https://flarepunk-runtime.example.workers.dev" }, "finished, no token");
+  assertEqual(fake.uploads.map((upload) => upload.name), ["flarepunk-mcp"], "the installed runtime is not re-uploaded");
+  assertEqual(fake.installs.length, 0, "no handover for an installed backend");
+  assertEqual(fake.state.d1.length, 1, "no second database");
+  assertEqual(fake.state.kv.length, 1, "no second namespace");
+});
+
+test("a 401 from /install fails fast as install_unauthorized", async () => {
+  // A script that was deployed by another run keeps that run's challenge: the nonce this one mints is refused. The fake
+  // answers 401 exactly as the runtime does, and no retry can change it.
+  const fake = fakeCloudflare();
+  const stale = "nonce-from-another-run";
+  const fetchImpl = (input: string, init: RequestInit = {}) =>
+    fake.fetchImpl(input, input.endsWith("/install") ? { ...init, headers: { authorization: `Bearer ${stale}`, "content-type": "application/json" } } : init);
+  const { events, final } = await apply(fake, await fakeRelease(), [], { fetchImpl });
+  assertEqual(final, { done: false, error: "install_unauthorized" }, "the refusal is its own code");
+  assertEqual(events.at(-1), { step: "database", state: "error", detail: "Installing the backend failed.", code: "install_unauthorized" }, "the step carries the code");
+  assertEqual(fake.installs.length, 1, "a 401 is not retried");
 });
 
 test("a forged or unsigned manifest stops before the first Cloudflare write", async () => {
@@ -247,6 +356,17 @@ test("a 410 from /install reports installed and does not hand the grant over aga
   const fake = fakeCloudflare({ ...installedAccount("installation-1"), installed: false });
   const { final } = await apply(fake, await fakeRelease());
   assertEqual(final, { done: true, runtimeUrl: "https://flarepunk-runtime.example.workers.dev" }, "installed, no token");
+  assertEqual(fake.installs.length, 1, "one /install attempt");
+});
+
+test("a 410 from /install still deploys an MCP Worker a previous run never reached", async () => {
+  // Installed between the inspection and the handover (a lost response, a second tab): the run ends like any other
+  // installed backend, which means the agents step is not skipped when the Worker is missing.
+  const seed = installedAccount("installation-1");
+  const fake = fakeCloudflare({ ...seed, installed: false, workers: seed.workers?.filter((worker) => worker.name === "flarepunk-runtime") });
+  const { final } = await apply(fake, await fakeRelease());
+  assertEqual(final, { done: true, runtimeUrl: "https://flarepunk-runtime.example.workers.dev" }, "installed, no token");
+  assertEqual(fake.uploads.map((upload) => upload.name), ["flarepunk-runtime", "flarepunk-mcp"], "the missing Worker is deployed");
   assertEqual(fake.installs.length, 1, "one /install attempt");
 });
 
@@ -293,6 +413,14 @@ test("a full apply logs no token, code, verifier, nonce or refresh token", async
   for (const secret of ["ACCESS-TOKEN", "REFRESH-TOKEN", "RUNTIME-TOKEN", "nonce-1", await sha256Hex(utf8(NONCE)), "code", "verifier"]) {
     assert(!captured.join("\n").includes(secret), `logs never contain ${secret}`);
   }
+});
+
+test("an unreadable listing stops apply before the first write", async () => {
+  const fake = fakeCloudflare({ scriptsPaging: "endless" });
+  const { lines, final } = await apply(fake, await fakeRelease());
+  assertEqual(final, { done: false, error: "resource_list_incomplete" }, "the stream carries the reason it stopped");
+  assertEqual(lines.length, 1, "no step events for an account that was never inspected");
+  assertEqual(writes(fake), [], "nothing was created");
 });
 
 for (const [name, fn] of cases) {

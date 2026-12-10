@@ -24,3 +24,6 @@ scripts/.oauth-public-client-test.json
 # Local release signing key (scripts/release/keygen.mjs). The production key exists only in the CI secret
 # RELEASE_SIGNING_KEY; see docs/releases.md.
 scripts/.release-signing-key
+
+# Local Pi agent state (subagent schedules, missions)
+/.pi/

@@ -3,7 +3,7 @@
 // resources are a conflict rather than a guess.
 import { fakeCloudflare, installedAccount } from "./fake-cloudflare.ts";
 import { fakeRelease, fakeReleaseSource } from "./fake-release.ts";
-import { deriveSubdomain, inspect } from "./map.ts";
+import { deriveSubdomain, inspect, lookupRuntime } from "./map.ts";
 import type { Continuation, PlannedResource } from "./types.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -95,21 +95,77 @@ test("no marker but our shape is adoptable, not conflict", async () => {
 
 test("a self-hosted runtime D1 named `flarepunk` is adoptable", async () => {
   const { byName, inspected } = await inspectWith({
-    d1: [{ id: "d1-self", name: "flarepunk", marker: null, tables: ["schema_migrations", "projects", "settings"] }],
+    d1: [
+      { id: "d1-operator", name: "flarepunk-operator", marker: null, tables: ["notes"] },
+      { id: "d1-self", name: "flarepunk", marker: null, tables: ["schema_migrations", "projects", "settings"] },
+    ],
   });
   assertEqual(byName("flarepunk").state, "adoptable", "self-hosted schema");
   assertEqual(byName("flarepunk").reason, "self_hosted_schema", "reason names the self-hosted rule");
   assertEqual(inspected.database, { name: "flarepunk", id: "d1-self" }, "adopts the self-hosted database");
 });
 
-test("an empty database left by an interrupted apply is adoptable, not a conflict", async () => {
+test("databases whose names only contain ours are not ours, and are never probed", async () => {
+  // Cloudflare's `name=` filter is a substring match, so the search for `flarepunk` also answers with these two.
+  const { fake, byName, inspected } = await inspectWith({
+    d1: [
+      { id: "d1-operator", name: "flarepunk-operator", marker: null, tables: ["notes"] },
+      { id: "d1-other", name: "flarepunk-other", marker: null, tables: [] },
+    ],
+  });
+  assertEqual(inspected.plan.resources.filter((resource) => resource.kind === "d1"), [{ kind: "d1", name: "flarepunk-data", state: "missing" }], "one database, missing");
+  assertEqual(byName("flarepunk-data").state, "missing", "nothing to reuse");
+  assertEqual(inspected.plan.resources.some((resource) => resource.state === "conflict"), false, "a substring match is not a conflict");
+  assertEqual(inspected.database, null, "nothing is adopted");
+  assertEqual(fake.calls.filter((call) => call.path.includes("d1-operator") || call.path.includes("d1-other")), [], "someone else's database is not even queried");
+});
+
+test("a database left by an interrupted apply is adoptable, not a conflict", async () => {
   const { byName } = await inspectWith({
     d1: [{ id: "d1-new", name: "flarepunk-data", marker: null, tables: [] }],
     kv: [{ id: "kv-new", title: "flarepunk-cache", marker: null, keys: [] }],
   });
-  assertEqual(byName("flarepunk-data").state, "adoptable", "an empty database holds nothing to overwrite");
+  assertEqual(byName("flarepunk-data").state, "adoptable", "a database with nothing in it holds nothing to overwrite");
   assertEqual(byName("flarepunk-data").reason, "empty_database", "reason names the rule");
   assertEqual(byName("flarepunk-cache").state, "adoptable", "an empty namespace is adoptable too");
+});
+
+test("a fresh database holding only Cloudflare's internal tables is empty, not a conflict", async () => {
+  // Every D1 database answers `sqlite_master` with `_cf_KV` (and `sqlite_sequence` once a table uses AUTOINCREMENT), so a
+  // database created by the storage step of an interrupted apply is never literally table-free. Those tables are not the
+  // user's data: they are left out of both the emptiness and the looks-ours checks.
+  const { byName } = await inspectWith({
+    d1: [{ id: "d1-fresh", name: "flarepunk-data", marker: null, tables: ["_cf_KV", "sqlite_sequence"] }],
+  });
+  assertEqual(byName("flarepunk-data").state, "adoptable", "internal tables alone are not somebody's data");
+  assertEqual(byName("flarepunk-data").reason, "empty_database", "reason names the rule");
+});
+
+test("the catalog query asks D1 to leave the internal tables out", async () => {
+  // The code also filters, but a query D1 rejects is a failed read, and a failed read is a conflict, not an empty
+  // database: the SQL itself has to carry the exclusion.
+  const { fake } = await inspectWith({ d1: [{ id: "d1-new", name: "flarepunk-data", marker: null, tables: [] }] });
+  const catalog = fake.queries.filter((query) => query.sql.includes("sqlite_master"));
+  assertEqual(catalog.length, 1, "one catalog read");
+  const sql = catalog[0]!.sql;
+  assert(sql.includes("NOT LIKE '\\_cf\\_%' ESCAPE '\\'"), `the query excludes _cf_ tables: ${sql}`);
+  assert(sql.includes("NOT LIKE 'sqlite\\_%' ESCAPE '\\'"), `the query excludes sqlite_ tables: ${sql}`);
+});
+
+test("an internal table plus an unrelated user table is still a conflict", async () => {
+  const { byName } = await inspectWith({
+    d1: [{ id: "d1-someone", name: "flarepunk-data", marker: null, tables: ["_cf_KV", "notes"] }],
+  });
+  assertEqual(byName("flarepunk-data").state, "conflict", "filtering the internal tables does not make a stranger ours");
+  assertEqual(byName("flarepunk-data").reason, "unrecognized", "reason");
+});
+
+test("our runtime schema alongside the internal tables is still adoptable", async () => {
+  const { byName } = await inspectWith({
+    d1: [{ id: "d1-legacy", name: "flarepunk-data", marker: null, tables: ["_cf_KV", "schema_migrations", "projects", "members", "settings"] }],
+  });
+  assertEqual(byName("flarepunk-data").state, "adoptable", "the schema is recognised with the internal tables present");
+  assertEqual(byName("flarepunk-data").reason, "runtime_schema", "reason names the rule");
 });
 
 test("resources that are not ours are a conflict", async () => {
@@ -149,6 +205,44 @@ test("an account the grant does not cover is refused", async () => {
     code = error instanceof Error ? error.message : "unknown";
   }
   assertEqual(code, "account_not_authorized", "403 account_not_authorized");
+});
+
+test("the cache namespace is found on page 2 of the KV listing", async () => {
+  // 100 namespaces fill the first page of a per_page=100 listing; ours is the first one after it.
+  const fillers = Array.from({ length: 100 }, (_, index) => ({ id: `kv-other-${index}`, title: `someone-else-${index}`, marker: null, keys: ["session:abc"] }));
+  const { byName, inspected } = await inspectWith({
+    kv: [...fillers, { id: "kv-page-2", title: "flarepunk-cache", marker: null, keys: [] }],
+  });
+  assertEqual(byName("flarepunk-cache").state, "adoptable", "an empty cache on page 2 is still adoptable");
+  assertEqual(byName("flarepunk-cache").id, "kv-page-2", "the namespace from page 2");
+  assertEqual(inspected.cache, { title: "flarepunk-cache", id: "kv-page-2" }, "the cache is reused, not recreated");
+});
+
+test("the runtime script is found on page 2 of the scripts listing, by plan and by lookup", async () => {
+  const fillers = Array.from({ length: 100 }, (_, index) => ({ name: `someone-else-${index}`, tags: [] as string[], bindings: [] }));
+  const { fake, byName } = await inspectWith({ workers: [...fillers, { name: "flarepunk-runtime", tags: ["flarepunk"], bindings: [] }] });
+  assertEqual(byName("flarepunk-runtime").state, "adoptable", "the tagged runtime from page 2 is ours to adopt");
+  const found = await lookupRuntime({ fetchImpl: fake.fetchImpl, continuation, accountId: "account-1" });
+  assertEqual(found, { runtimeUrl: "https://flarepunk-runtime.example.workers.dev" }, "lookup finds the script on page 2 too");
+});
+
+test("a scripts listing that ignores paging is read once, not forever", async () => {
+  const { fake, byName } = await inspectWith({ ...installedAccount("installation-1"), scriptsPaging: "single" });
+  assertEqual(byName("flarepunk-runtime").state, "ours", "the whole list arrived on every page");
+  const found = await lookupRuntime({ fetchImpl: fake.fetchImpl, continuation, accountId: "account-1" });
+  assertEqual(found, { runtimeUrl: "https://flarepunk-runtime.example.workers.dev" }, "lookup agrees");
+});
+
+test("a listing that never ends stops the plan instead of calling the resource missing", async () => {
+  const fake = fakeCloudflare({ scriptsPaging: "endless" });
+  let code = "";
+  try {
+    await inspect({ fetchImpl: fake.fetchImpl, releases: await fakeReleaseSource(await fakeRelease()), continuation, accountId: "account-1" });
+  } catch (error) {
+    code = error instanceof Error ? error.message : "unknown";
+  }
+  assertEqual(code, "resource_list_incomplete", "a clear code, not a silent missing");
+  assertEqual(fake.calls.filter((call) => call.path === "/accounts/account-1/workers/scripts").length, 50, "the walk is bounded at 50 pages");
 });
 
 for (const [name, fn] of cases) {

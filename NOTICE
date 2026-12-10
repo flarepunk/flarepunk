@@ -12,7 +12,7 @@ This repository is licensed in two parts:
    See the LICENSE file in each package directory.
 
 2. Everything else, including the applications under apps/ (apps/dashboard,
-   apps/cloud, apps/connect and apps/runtime), is licensed under the GNU
+   apps/cloud, apps/mcp and apps/runtime), is licensed under the GNU
    Affero General Public License, version 3 only (AGPL-3.0-only), whose
    full text is in LICENSE, with the additional term below.
 

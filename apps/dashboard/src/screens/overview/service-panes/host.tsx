@@ -205,8 +205,12 @@ function lockHosts(group: string): string[] | null {
   return literals;
 }
 
+// Zone-setting warnings are hidden until we can show detail and a fix path for each.
+// Flip to true to restore the footer banner and the inspector header warning count.
+const SHOW_ZONE_WARNINGS = false;
+
 export function zoneWarnings(route: Route, health?: HostHealth | null): string[] {
-  if (isWorkersDev(route)) return [];
+  if (!SHOW_ZONE_WARNINGS || isWorkersDev(route)) return [];
   const https = health?.https ?? (route.https === "On" || route.https === "Off" ? route.https : null);
   const ssl = health?.ssl ?? (route.ssl && route.ssl !== "Unavailable" ? route.ssl : null);
   const tls = health?.minTls ?? (route.minTls && route.minTls !== "Unavailable" ? route.minTls : null);

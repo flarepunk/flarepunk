@@ -1,6 +1,6 @@
 # Plan: user-owned data (Flarepunk stores no user data)
 
-Status: implemented and deployed (v0.1.0, 2026-12-09). Open: the idle refresh-token lifetime (the test grant is live — approve it in the browser, then re-run `scripts/oauth-public-client-test.mjs` at 24 h and 7 d; the daily cron refresh covers it meanwhile), the leftovers only the operator can remove — the superseded OAuth clients "Flarepunk Dashboard", "Flarepunk MCP" and "flarepunk-local", the "flarepunk-phase0-test (delete me)" client after 2026-12-17, and the dead `cloudflare_oauth_client_publisher=d636d6436c816e26b27f4716506b1c26` TXT record, all listed in `artifacts/ops/cleanup.json` — and the CI release token, which is account-scoped because Cloudflare rejected bucket-level scoping. Decisions from 2026-12-09 are folded in, along with the fixes from the DeepSeek review (`user-owned-data.review.md`). Scope: data plane in the user's account, no operator-held Cloudflare credentials, no operator-readable project data, first-connect provisioning, schema and runtime versioning, and MCP in the user's account.
+Status: implemented and deployed (v0.1.0, 2026-12-09). Open: the idle refresh-token lifetime (the 24 h re-run of `scripts/oauth-public-client-test.mjs` refreshed with HTTP 200 on 2026-12-10; the 7 d re-run is pending, and the daily cron refresh covers it meanwhile), the leftovers only the operator can remove — the superseded OAuth clients "Flarepunk Dashboard", "Flarepunk MCP" and "flarepunk-local", the "flarepunk-phase0-test (delete me)" client after 2026-12-17, and the dead `cloudflare_oauth_client_publisher=d636d6436c816e26b27f4716506b1c26` TXT record, all listed in `artifacts/ops/cleanup.json` — and the CI release token, which is account-scoped because Cloudflare rejected bucket-level scoping. Decisions from 2026-12-09 are folded in, along with the fixes from the DeepSeek review (`user-owned-data.review.md`). Scope: data plane in the user's account, no operator-held Cloudflare credentials, no operator-readable project data, first-connect provisioning, schema and runtime versioning, and MCP in the user's account.
 
 Greenfield: there are no existing hosted users, so there is no data migration from the cloud D1.
 
@@ -58,7 +58,7 @@ AI agents ──────────────────► flarepunk-mc
 | Can a client have no secret? | Yes. A **public client** (`token_endpoint_auth_method: "none"` plus PKCE S256) is officially supported and can include the `refresh_token` grant. | Documented |
 | Can it refresh without a secret? | **Yes.** Our own public test client: exchange plus 2 refreshes with only `client_id`, all 200 (2026-12-09). | **Verified** |
 | Do refresh tokens rotate? | Yes, on every refresh. Reuse is accepted for about 30 s; **reuse at 60 s revokes the whole chain**. | **Verified** |
-| Token lifetimes | Access token: 3600 s (measured). Idle refresh-token lifetime: not yet measured. | Partly measured |
+| Token lifetimes | Access token: 3600 s (measured). Idle refresh-token lifetime: a refresh after **24 h idle** returned 200 (2026-12-10); 7 d not yet measured. | Partly measured |
 | Can the browser call `api.cloudflare.com`? | **No.** There is no CORS on the API. The token endpoint does answer preflight. | Verified by probe |
 | Can we mint an API token instead? | `user-api-tokens.write` exists (Oct 2026), but it is sensitive and creates a *user*-owned token. Not used. | Documented |
 
@@ -111,7 +111,9 @@ Public client vs confidential client: a **confidential** client (what we have no
   - **Within the window:** a reuse immediately, and again at +30 s, returned 200. The immediate retry gave back the *same* tokens (Hydra's grace period).
   - **Outside the window:** a reuse at **+60 s returned `400 invalid_grant` and revoked the whole chain**. The newest refresh token also failed afterwards.
   - **Conclusion:** the grace window is roughly 30–60 s. Any refresh race or replay outside it logs the user out, so the single-flight lease and "persist before use" are **required**, not optional. Treat `invalid_grant` as `reconnect_required` immediately.
-- [ ] **Idle refresh-token lifetime (test started 2026-12-09).** The test grant is live; the clock starts when it is approved in the browser. Re-run the script 24 h and 7 days after that. Until then, the runtime's daily cron refreshes the grant so it never goes idle for more than a day.
+- [ ] **Idle refresh-token lifetime (test started 2026-12-09; 24 h check passed 2026-12-10).**
+  - **24 h:** the saved grant had idled 24 h, and refresh #1 returned **HTTP 200** with only `client_id`, with a rotated refresh token.
+  - **Still open:** the 7 d re-run (`node scripts/oauth-public-client-test.mjs`) is pending. Until it passes, the runtime's daily cron refresh is what keeps the grant from idling for more than a day.
 
 ## Phase 1: first connect and provisioning
 
